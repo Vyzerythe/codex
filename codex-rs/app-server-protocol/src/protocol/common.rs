@@ -667,6 +667,11 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadGoalGetResponse,
     },
+    ThreadTodoRead => "thread/todo/read" {
+        params: v2::ThreadTodoReadParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::ThreadTodoReadResponse,
+    },
     ThreadGoalClear => "thread/goal/clear" {
         params: v2::ThreadGoalClearParams,
         serialization: thread_id(params.thread_id),

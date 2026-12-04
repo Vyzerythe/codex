@@ -12,6 +12,7 @@ use crate::pager_overlay::TranscriptHistoryState;
 use crate::thread_transcript::RawReasoningVisibility;
 use crate::thread_transcript::TranscriptCells;
 use crate::thread_transcript::thread_items_to_transcript_cells;
+use crate::thread_transcript::thread_items_to_transcript_cells_with_turns;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::ThreadItemsListResponse;
 
@@ -310,6 +311,23 @@ impl App {
     ) -> (TranscriptCells, TranscriptCells) {
         let cloud = matches!(self.app_server_target, AppServerTarget::Cloud)
             && self.chat_widget.thread_id() == Some(thread_id);
+        let existing = self
+            .threads
+            .side_companions
+            .get(&thread_id)
+            .filter(|_| self.chat_widget.thread_id() != Some(thread_id))
+            .map_or(self.transcript_cells.as_slice(), |pane| {
+                pane.cells.as_slice()
+            });
+        let existing_ids = existing
+            .iter()
+            .flat_map(|cell| cell.activity_ids())
+            .collect::<HashSet<_>>();
+        items.retain(|(turn, item)| !matches!(item, ThreadItemPayload::FunctionCallOutput { id, name, namespace: None, .. }
+            if name == "update_plan" && existing_ids.contains(&format!("todo:{thread_id}:{turn}:{id}"))));
+        if self.chat_widget.thread_id() == Some(thread_id) {
+            items.retain(|(turn, item)| self.chat_widget.remember_paged_todo(turn, item));
+        }
         let mut unfinished = HashSet::new();
         if cloud {
             // A live cell can outlast its notification. Keep the row in the store,
@@ -332,10 +350,10 @@ impl App {
         let mut cells = Vec::new();
         let mut split_images = Vec::new();
         let project = |items: &[(String, ThreadItemPayload)]| {
-            thread_items_to_transcript_cells(
+            thread_items_to_transcript_cells_with_turns(
                 Some(thread_id),
                 cwd,
-                items.iter().map(|(_, item)| item.clone()),
+                items.iter().cloned(),
                 visibility,
                 Some(&self.config),
             )

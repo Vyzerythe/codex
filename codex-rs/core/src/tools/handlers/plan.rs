@@ -88,7 +88,7 @@ impl PlanHandler {
 
         let args = parse_update_plan_arguments(&arguments)?;
         session
-            .record_todo_update(turn.as_ref(), call_id, args)
+            .record_todo_update(turn.as_ref(), call_id.into(), args)
             .await
             .map_err(|error| FunctionCallError::RespondToModel(error.to_string()))?;
 

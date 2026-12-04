@@ -103,10 +103,12 @@ pub(crate) fn thread_to_transcript_cells(
         .turns
         .into_iter()
         .flat_map(|turn| {
-            let mut cells = thread_items_to_transcript_cells(
+            let mut cells = thread_items_to_transcript_cells_with_turns(
                 thread_id,
                 cwd.as_path(),
-                turn.items.into_iter().map(|entry| entry.payload),
+                turn.items
+                    .into_iter()
+                    .map(|entry| (turn.id.clone(), entry.payload)),
                 raw_reasoning_visibility,
                 config,
             );
@@ -133,12 +135,45 @@ pub(crate) fn thread_items_to_transcript_cells(
     raw_reasoning_visibility: RawReasoningVisibility,
     config: Option<&Config>,
 ) -> TranscriptCells {
+    project_items(
+        thread_id,
+        cwd,
+        items.into_iter().map(|item| (None, item)),
+        raw_reasoning_visibility,
+        config,
+    )
+}
+
+pub(crate) fn thread_items_to_transcript_cells_with_turns(
+    thread_id: Option<ThreadId>,
+    cwd: &Path,
+    items: impl IntoIterator<Item = (String, ThreadItemPayload)>,
+    raw_reasoning_visibility: RawReasoningVisibility,
+    config: Option<&Config>,
+) -> TranscriptCells {
+    project_items(
+        thread_id,
+        cwd,
+        items.into_iter().map(|(turn, item)| (Some(turn), item)),
+        raw_reasoning_visibility,
+        config,
+    )
+}
+
+fn project_items(
+    thread_id: Option<ThreadId>,
+    cwd: &Path,
+    items: impl IntoIterator<Item = (Option<String>, ThreadItemPayload)>,
+    raw_reasoning_visibility: RawReasoningVisibility,
+    config: Option<&Config>,
+) -> TranscriptCells {
     let inline_visualization_context = config.and_then(|config| {
         thread_id.and_then(|thread_id| InlineVisualizationContext::from_config(config, thread_id))
     });
     let mut cells: TranscriptCells = Vec::new();
     let mut pending = None;
-    for item in items {
+    for (turn_id, item) in items {
+        let todo_scope = thread_id.zip(turn_id.as_deref());
         if matches!(item, ThreadItemPayload::Reasoning { .. })
             && let Some(group) = &mut pending
         {
@@ -147,6 +182,7 @@ pub(crate) fn thread_items_to_transcript_cells(
                 cwd,
                 raw_reasoning_visibility,
                 inline_visualization_context.clone(),
+                todo_scope,
             ) {
                 match group {
                     PendingActivity::Computer(group) => group.group.push_detail(cell),
@@ -211,6 +247,7 @@ pub(crate) fn thread_items_to_transcript_cells(
                     cwd,
                     raw_reasoning_visibility,
                     inline_visualization_context.clone(),
+                    todo_scope,
                 );
                 if !projected.is_empty() {
                     PendingActivity::flush(&mut pending, &mut cells);
@@ -229,6 +266,7 @@ fn item_to_cells(
     cwd: &Path,
     raw_reasoning_visibility: RawReasoningVisibility,
     inline_visualization_context: Option<InlineVisualizationContext>,
+    todo_scope: Option<(ThreadId, &str)>,
 ) -> TranscriptCells {
     let mut cells: TranscriptCells = Vec::new();
     match item {
@@ -294,11 +332,43 @@ fn item_to_cells(
             }
         }
         ThreadItemPayload::FunctionCallOutput {
+            id,
             name,
             namespace,
             output,
             ..
         } => {
+            if let codex_protocol::models::FunctionCallOutputBody::Text(text) = &output {
+                match codex_protocol::todo_snapshot::TodoSnapshot::decode(
+                    &name,
+                    namespace.as_deref(),
+                    text,
+                ) {
+                    Ok(Some(snapshot)) => {
+                        let cell = crate::history_cell::new_plan_update(snapshot.args);
+                        let cell = if let Some((thread, turn)) = todo_scope {
+                            cell.with_record_identity(
+                                format!("todo:{thread}:{turn}:{id}"),
+                                "Recorded Plan",
+                            )
+                        } else {
+                            cell.with_record_identity(
+                                format!("recorded-todo:{id}"),
+                                "Recorded Plan",
+                            )
+                        };
+                        cells.push(Arc::new(cell));
+                        return cells;
+                    }
+                    Err(error) => {
+                        cells.push(Arc::new(crate::history_cell::new_warning_event(format!(
+                            "Cannot restore recorded todo: {error}"
+                        ))));
+                        return cells;
+                    }
+                    Ok(None) => {}
+                }
+            }
             if let Some((source_thread_id, prompt)) =
                 crate::dynamic_tools::parse_delegated_tool_output(
                     &name,

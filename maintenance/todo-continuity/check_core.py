@@ -18,15 +18,16 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     env = os.environ.copy()
     v8_environment(ROOT, output, env)
-    for name, expected in [
-        ("todo_snapshot_tests", 2),
-        ("todo_producer_tests", 2),
-        ("todo_context_tests", 5),
-        ("todo_inheritance_tests", 3),
-        ("context::world_state::tests::", None),
+    for package, name, expected in [
+        ("codex-core", "todo_snapshot_tests", 2),
+        ("codex-core", "todo_producer_tests", 2),
+        ("codex-core", "todo_context_tests", 5),
+        ("codex-core", "todo_inheritance_tests", 3),
+        ("codex-core", "context::world_state::tests::", None),
+        ("codex-tui", "todo_presentation_tests", 7),
     ]:
         code, text = run(
-            ["cargo", "test", "--release", "--locked", "-p", "codex-core", "--lib",
+            ["cargo", "test", "--release", "--locked", "-p", package, "--lib",
              "-j", "2", name, "--", "--test-threads=1"],
             ROOT / "codex-rs", output / (name.replace(":", "_") + ".log"), env, check=False,
         )

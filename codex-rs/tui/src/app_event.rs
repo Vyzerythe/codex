@@ -1083,6 +1083,14 @@ pub(crate) enum AppEvent {
         result: Result<ThreadUsageOutcome, String>,
     },
 
+    TodoReadLoaded {
+        backend_id: crate::backend_id::BackendId,
+        backend_generation: Option<Uuid>,
+        thread_id: ThreadId,
+        generation: Uuid,
+        result: Result<codex_app_server_protocol::ThreadTodoReadResponse, String>,
+    },
+
     /// Result of fetching usage for the selected dashboard task.
     AgentsOverviewUsageLoaded {
         thread_id: ThreadId,

@@ -412,6 +412,7 @@ mod streaming;
 use self::status_surfaces::CachedProjectRootName;
 mod thread_usage;
 pub(crate) use self::thread_usage::ThreadUsageOutcome;
+mod todo;
 mod tool_lifecycle;
 mod tool_requests;
 mod transcript;

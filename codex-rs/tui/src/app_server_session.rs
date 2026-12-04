@@ -686,6 +686,12 @@ impl AppServerSession {
             .and_then(AppServerClient::platform_os)
     }
 
+    pub(crate) fn todo_snapshot_version(&self) -> Option<u32> {
+        self.connection_owner
+            .as_ref()
+            .and_then(AppServerClient::todo_snapshot_version)
+    }
+
     pub(crate) fn new(
         backend_id: crate::backend_id::BackendId,
         client: AppServerClient,

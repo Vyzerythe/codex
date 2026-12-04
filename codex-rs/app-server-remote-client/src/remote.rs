@@ -159,6 +159,7 @@ enum RemoteClientCommand {
 
 #[derive(Default)]
 struct RemoteServerMetadata {
+    todo_snapshot_version: Option<u32>,
     server_version: Option<String>,
     codex_home: Option<String>,
     platform_family: Option<String>,
@@ -243,6 +244,10 @@ impl RemoteAppServerClient {
 
     pub fn platform_os(&self) -> Option<&str> {
         self.metadata.platform_os.as_deref()
+    }
+
+    pub fn todo_snapshot_version(&self) -> Option<u32> {
+        self.metadata.todo_snapshot_version
     }
 
     async fn connect_with_stream<S>(
@@ -902,6 +907,9 @@ where
                     })?;
                     match message {
                         JSONRPCMessage::Response(response) if response.id == initialize_request_id => {
+                            metadata.todo_snapshot_version = response.result.get("todoSnapshotVersion")
+                                .and_then(serde_json::Value::as_u64)
+                                .and_then(|version| u32::try_from(version).ok());
                             metadata.server_version = response
                                 .result
                                 .get("userAgent")

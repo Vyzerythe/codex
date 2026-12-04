@@ -718,6 +718,15 @@ impl AppServerClient {
         }
     }
 
+    /// Explicit capability of the backend serving this connection.
+    pub fn todo_snapshot_version(&self) -> Option<u32> {
+        match self {
+            Self::InProcess(_) => Some(codex_protocol::todo_snapshot::TODO_SNAPSHOT_VERSION),
+            Self::Remote(client) => client.todo_snapshot_version(),
+            Self::Cloud(_) => None,
+        }
+    }
+
     /// App-server operating system as reported at initialization, including unknown values.
     pub fn platform_os(&self) -> Option<&str> {
         match self {

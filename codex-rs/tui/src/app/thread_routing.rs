@@ -1822,6 +1822,15 @@ impl App {
             }
         }
         let should_buffer_initial_replay = !turns.is_empty();
+        self.start_todo_restore(
+            thread_id,
+            !matches!(
+                presentation,
+                ThreadAttachPresentation::Fresh
+                    | ThreadAttachPresentation::FreshAfterClear
+                    | ThreadAttachPresentation::FreshWithDraft
+            ),
+        );
         let replayed_final_items = realtime_delivery::completed_agent_items_from_turns(&turns);
         let replayed_voice_texts = realtime_delivery::replayed_voice_texts_from_turns(&turns);
         let retained_assistant_captions =
@@ -2112,6 +2121,9 @@ impl App {
             } else {
                 self.chat_widget.handle_thread_session(session);
             }
+        }
+        if let Some(thread_id) = self.chat_widget.thread_id() {
+            self.start_todo_restore(thread_id, true);
         }
         let retained_assistant_captions =
             self.prepare_realtime_transcript_replay(replayed_voice_texts);

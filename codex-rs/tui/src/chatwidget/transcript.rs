@@ -30,6 +30,7 @@ type ReplayedCloudItems = std::collections::HashMap<String, (bool, i64)>;
 
 #[derive(Default)]
 pub(super) struct TranscriptState {
+    pub(super) todo: super::todo::TodoPresentation,
     pub(super) active_cell: Option<Box<dyn HistoryCell>>,
     /// Background command rows awaiting an exit, even after turn cleanup or /stop.
     pub(super) pending_command_rows: std::collections::HashSet<String>,

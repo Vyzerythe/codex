@@ -213,6 +213,7 @@ impl InitializeRequestProcessor {
 
         let user_agent = get_codex_user_agent();
         let response = InitializeResponse {
+            todo_snapshot_version: Some(codex_protocol::todo_snapshot::TODO_SNAPSHOT_VERSION),
             user_agent,
             codex_home,
             platform_family: std::env::consts::FAMILY.to_string(),

@@ -227,6 +227,7 @@ mod background_requests;
 mod cloud_environments;
 mod cloud_switch_wait;
 mod dynamic_tool_tasks;
+mod todo;
 #[cfg(test)]
 pub(crate) use cloud_switch_wait::wait_for_cloud_switch;
 mod composer_hints;

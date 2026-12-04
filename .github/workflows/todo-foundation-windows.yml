@@ -6,6 +6,8 @@ on:
     paths:
       - 'codex-rs/protocol/**'
       - 'codex-rs/thread-store/**'
+      - 'codex-rs/app-server*/**'
+      - 'codex-rs/tui/**'
       - 'codex-rs/core/src/session/todo.rs'
       - 'codex-rs/core/src/session/todo_tests.rs'
       - 'codex-rs/core/src/session/world_state.rs'

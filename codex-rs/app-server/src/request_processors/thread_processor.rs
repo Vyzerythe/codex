@@ -7,6 +7,9 @@ mod daemon_snapshot;
 #[path = "realtime_history.rs"]
 mod realtime_history;
 
+#[path = "todo.rs"]
+mod todo;
+
 mod resume_permit;
 mod workspace_switching;
 use resume_permit::ResumePermit;

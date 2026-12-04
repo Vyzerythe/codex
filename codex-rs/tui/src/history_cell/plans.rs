@@ -86,6 +86,7 @@ pub(crate) fn new_plan_update(update: UpdatePlanArgs) -> PlanUpdateCell {
     let UpdatePlanArgs { explanation, plan } = update;
     PlanUpdateCell {
         activity_id: format!("plan:{}", uuid::Uuid::new_v4()),
+        label: "Updated Plan",
         explanation,
         plan,
     }
@@ -234,8 +235,17 @@ impl HistoryCell for ProposedPlanStreamCell {
 #[derive(Debug)]
 pub(crate) struct PlanUpdateCell {
     activity_id: String,
+    label: &'static str,
     explanation: Option<String>,
     plan: Vec<PlanItemArg>,
+}
+
+impl PlanUpdateCell {
+    pub(crate) fn with_record_identity(mut self, identity: String, label: &'static str) -> Self {
+        self.activity_id = identity;
+        self.label = label;
+        self
+    }
 }
 
 impl HistoryCell for PlanUpdateCell {
@@ -274,7 +284,7 @@ impl HistoryCell for PlanUpdateCell {
         let mut lines = vec![clipped_line(
             Line::from(vec![
                 "• ".dim(),
-                "Updated Plan".bold(),
+                self.label.bold(),
                 format!(" · {completed}/{total} complete").dim(),
             ]),
             width,
@@ -341,9 +351,11 @@ impl HistoryCell for PlanUpdateCell {
             wrapped
         };
 
-        let mut lines = vec![HyperlinkLine::new(
-            vec!["• ".dim(), "Updated Plan".bold()].into(),
-        )];
+        let header = HyperlinkLine::new(vec!["• ".dim(), self.label.bold()].into());
+        let mut lines = crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
+            &[header],
+            RtOptions::new(width.max(1) as usize),
+        );
 
         let mut indented_lines = vec![];
         let note = self
@@ -378,7 +390,7 @@ impl HistoryCell for PlanUpdateCell {
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        let mut lines = vec![Line::from("Updated Plan")];
+        let mut lines = vec![Line::from(self.label)];
         if let Some(explanation) = self
             .explanation
             .as_ref()

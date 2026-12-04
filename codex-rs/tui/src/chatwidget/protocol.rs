@@ -233,21 +233,27 @@ impl ChatWidget {
                 self.on_turn_diff(notification.diff)
             }
             ServerNotification::TurnPlanUpdated(notification) => {
-                self.on_plan_update(UpdatePlanArgs {
-                    explanation: notification.explanation,
-                    plan: notification
-                        .plan
-                        .into_iter()
-                        .map(|step| UpdatePlanItemArg {
-                            step: step.step,
-                            status: match step.status {
-                                TurnPlanStepStatus::Pending => UpdatePlanItemStatus::Pending,
-                                TurnPlanStepStatus::InProgress => UpdatePlanItemStatus::InProgress,
-                                TurnPlanStepStatus::Completed => UpdatePlanItemStatus::Completed,
-                            },
-                        })
-                        .collect(),
-                })
+                if !self.canonical_todo_live() {
+                    self.on_plan_update(UpdatePlanArgs {
+                        explanation: notification.explanation,
+                        plan: notification
+                            .plan
+                            .into_iter()
+                            .map(|step| UpdatePlanItemArg {
+                                step: step.step,
+                                status: match step.status {
+                                    TurnPlanStepStatus::Pending => UpdatePlanItemStatus::Pending,
+                                    TurnPlanStepStatus::InProgress => {
+                                        UpdatePlanItemStatus::InProgress
+                                    }
+                                    TurnPlanStepStatus::Completed => {
+                                        UpdatePlanItemStatus::Completed
+                                    }
+                                },
+                            })
+                            .collect(),
+                    });
+                }
             }
             ServerNotification::HookStarted(notification) => {
                 self.on_hook_started(notification.run);

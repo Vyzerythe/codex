@@ -2604,6 +2604,14 @@ impl App {
             } => {
                 self.chat_widget.finish_thread_usage_refresh(thread_id, request_id, result);
             }
+            AppEvent::TodoReadLoaded { backend_id, backend_generation, thread_id, generation, result } => {
+                if self.backend_registry.owner(thread_id) == Some(backend_id)
+                    && self.backend_event_generations.get(&backend_id).copied() == backend_generation
+                    && self.chat_widget.thread_id() == Some(thread_id)
+                {
+                    self.chat_widget.finish_todo_restore(generation, result);
+                }
+            }
             AppEvent::AgentsOverviewUsageLoaded { thread_id, request_id, result } => {
                 self.finish_agents_overview_usage(thread_id, request_id, result);
             }
