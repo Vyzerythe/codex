@@ -12,6 +12,7 @@ use codex_protocol::todo_snapshot::MAX_TODO_SNAPSHOT_BYTES;
 use codex_protocol::todo_snapshot::PLAN_UPDATED_MESSAGE;
 use codex_protocol::todo_snapshot::TODO_TOOL_NAME;
 use codex_protocol::todo_snapshot::TodoSnapshot;
+use codex_rollout::RolloutItem;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -25,7 +26,7 @@ pub enum TodoProvenance {
     Reconstructed,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestoredTodo {
     pub owner_thread_id: ThreadId,
     pub source_thread_id: Option<ThreadId>,
@@ -113,7 +114,8 @@ pub(super) fn restore(history: &StoredThreadHistory) -> ThreadStoreResult<Option
                         arguments,
                         ..
                     } if name == TODO_TOOL_NAME && arguments.len() <= MAX_TODO_SNAPSHOT_BYTES => {
-                        if let Ok(args) = serde_json::from_str::<UpdatePlanArgs>(arguments) {
+                        if let Ok(args) = serde_json::from_str::<UpdatePlanArgs>(arguments.as_str())
+                        {
                             pending.insert((turn_id.to_owned(), call_id.clone()), args);
                         }
                     }
@@ -334,8 +336,8 @@ mod tests {
 
     #[test]
     fn inherited_user_fork_source_is_preserved_separately_from_owner() {
-        let owner = ThreadId::default();
-        let ancestor = ThreadId::default();
+        let owner = ThreadId::from_string("00000000-0000-0000-0000-000000000001").unwrap();
+        let ancestor = ThreadId::from_string("00000000-0000-0000-0000-000000000002").unwrap();
         let todo = restore(&history(
             owner,
             vec![start("one"), record(ancestor, "one", "a", "Inherited")],
