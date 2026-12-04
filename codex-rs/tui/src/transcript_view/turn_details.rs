@@ -211,6 +211,11 @@ impl TurnDetails {
                 group.finish(rows, cells);
             }
             let any = cell.as_any();
+            // Keep the working checklist visible while ordinary tool activity folds.
+            if any.is::<crate::history_cell::PlanUpdateCell>() {
+                group.finish(rows, cells);
+                continue;
+            }
             // A live web search can leave its provisional cell before the completed one.
             if let Some(search) = any.downcast_ref::<WebSearchCell>()
                 && !searches.insert(search.call_id())
