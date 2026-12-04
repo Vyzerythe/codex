@@ -19,6 +19,7 @@ import urllib.request
 
 from maintain import inventory, new_json, read_json, sha256
 from qualification import assess, results
+import contract
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTROL = Path(__file__).resolve().parent
@@ -150,6 +151,7 @@ def official_package(version, output):
 
 
 def build(args):
+    run_id = int(os.environ["GITHUB_RUN_ID"])
     target = read_json(CONTROL / "target.json")
     version = args.version or target["upstream_version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
@@ -173,6 +175,9 @@ def build(args):
     workspace_version = tomllib.loads((source / "codex-rs/Cargo.toml").read_text())["workspace"]["package"]["version"]
     if workspace_version != version:
         raise ValueError("upstream workspace version differs from requested release")
+    ownership = contract.ownership_inputs()
+    if {name: contract.source_digest(source / name) for name in ownership} != ownership:
+        raise ValueError("candidate ownership/update mechanism changed; source review is required before eligibility")
     run(["git", "apply", "--check", CONTROL / "test-registration.patch"], source)
     run(["git", "apply", CONTROL / "test-registration.patch"], source)
     fixture = source / "codex-rs/tui/src/transcript_view/todo_visibility_tests.rs"
@@ -185,10 +190,11 @@ def build(args):
     shutil.copyfile(ROOT / "codex-rs/tui/src/chatwidget/tests/maintained_pair_check.rs", pair_fixture)
     lock = normalize_workspace_lock(source)
     shutil.copyfile(source / "codex-rs/Cargo.lock", artifact / "effective-Cargo.lock")
+    run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", CONTROL / "check-installer-boundary.ps1",
+         "-Installer", source / "scripts/install/install.ps1", "-Fixture", output / "installer-boundary"],
+        ROOT, logs / "installer-boundary.log")
     expected = read_json(CONTROL / "scenarios.json")
-    gate_inputs = {name: sha256(path) for name, path in {
-        "fixture": fixture, "notification_fixture": pair_fixture, "scenarios": CONTROL / "scenarios.json",
-        "qualification": CONTROL / "qualification.py"}.items()}
+    gate_inputs = contract.gate_inputs()
     env = os.environ.copy()
     env.update({"CARGO_PROFILE_RELEASE_DEBUG": "0", "CARGO_PROFILE_RELEASE_LTO": "false",
                 "CARGO_INCREMENTAL": "0", "CARGO_NET_GIT_FETCH_WITH_CLI": "true",
@@ -221,6 +227,12 @@ def build(args):
         controls.append({"control": "upstream-native", "accepted": True, "scenarios": observed})
     code, positive = gate("patched")
     controls.append(assess(positive, code, expected, "patched"))
+    if upstream_commit != target["upstream_commit"]:
+        baseline = read_json(CONTROL / "baseline-evidence.json")
+        if (baseline.get("gate_inputs") != gate_inputs
+                or baseline.get("upstream_commit") != target["upstream_commit"]
+                or not baseline.get("historical_controls_accepted")):
+            raise ValueError("active validator has no authenticated historical qualification baseline")
     code, negative = gate("uncollapsed", override=True)
     controls.append(assess(negative, code, expected, "uncollapsed"))
     # Final artifact is built after a normal-environment positive run, never a red-control state.
@@ -235,36 +247,53 @@ def build(args):
     probes = artifact / "probes"
     probes.mkdir()
     shutil.copyfile(probe, probes / "connected-check.exe")
-    run(["cargo", "build", "--release", "--locked", "-p", "codex-cli", "--bin", "codex", "-j", "2"],
-        source / "codex-rs", logs / "cli-build.log", env)
-    built = Path(env["CARGO_TARGET_DIR"]) / "release/codex.exe"
+    if patch_required:
+        run(["cargo", "build", "--release", "--locked", "-p", "codex-cli", "--bin", "codex", "-j", "2"],
+            source / "codex-rs", logs / "cli-build.log", env)
+        built = Path(env["CARGO_TARGET_DIR"]) / "release/codex.exe"
     official, release_integrity = official_package(version, output)
     metadata = read_json(official / "codex-package.json")
     if metadata.get("version") != version or metadata.get("entrypoint") != "bin/codex.exe":
         raise ValueError("official package layout/version differs")
+    if not patch_required:
+        built = official / "bin/codex.exe"
     package = artifact / "package"
     package.mkdir()
     for relative_name in inventory(official):
-        if relative_name in ("bin/codex.exe", "codex-package.json", "todo-visible-build.json"):
+        if patch_required and relative_name in ("bin/codex.exe", "codex-package.json", "todo-visible-build.json"):
             continue
         destination = package / relative_name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(official / relative_name, destination)
     (package / "bin").mkdir(exist_ok=True)
-    shutil.copyfile(built, package / "bin/codex.exe")
-    metadata["version"] = version + "+todo-visible." + control_commit[:12]
-    new_json(package / "codex-package.json", metadata)
-    provenance = {"kind": "source-build", "upstream_tag": "rust-v" + version,
+    if patch_required:
+        shutil.copyfile(built, package / "bin/codex.exe")
+        metadata["version"] = version + "+todo-visible." + control_commit[:12]
+        new_json(package / "codex-package.json", metadata)
+    elif inventory(package) != inventory(official):
+        raise ValueError("qualified official package bytes changed during staging")
+    licenses = artifact / "licenses"
+    licenses.mkdir()
+    for name in ("LICENSE", "NOTICE"):
+        if (source / name).is_file():
+            shutil.copyfile(source / name, licenses / name)
+            if patch_required and not (package / name).exists():
+                shutil.copyfile(source / name, package / name)
+    provenance = {"kind": "downstream-source-build" if patch_required else "verified-official-package", "upstream_tag": "rust-v" + version,
                   "upstream_commit": upstream_commit, "control_commit": control_commit,
                   "cli_sha256": sha256(built), "lock": lock, "v8": v8,
                   "presentation_patch_applied": patch_required,
                   "presentation_patch_sha256": sha256(CONTROL / "presentation.patch"),
                   "gate_inputs": gate_inputs, "official_inputs": release_integrity,
+                  "ownership_inputs": ownership, "package_kind": "downstream-patched" if patch_required else "official-cli",
+                  "installer_sha256": sha256(source / "scripts/install/install.ps1"),
                   "toolchain": (source / "codex-rs/rust-toolchain.toml").read_text(),
                   "python": sys.version,
                   "release_profile": {key: env[key] for key in env if key.startswith("CARGO_PROFILE_")},
-                  "repository": "Vyzerythe/codex", "run_id": os.environ.get("GITHUB_RUN_ID")}
-    new_json(package / "todo-visible-build.json", provenance)
+                  "repository": "Vyzerythe/codex", "run_id": run_id}
+    new_json(artifact / "build-provenance.json", provenance)
+    if patch_required:
+        new_json(package / "todo-visible-build.json", provenance)
     # The packaged executable itself must load from its final package layout.
     _, loaded_version = run([package / "bin/codex.exe", "--version"], package, logs / "package-version.log", env)
     if version not in loaded_version:
@@ -274,9 +303,12 @@ def build(args):
         "upstream_version": version, "upstream_commit": upstream_commit,
         "control_commit": control_commit, "gate_inputs": gate_inputs,
         "historical_controls_accepted": True, "controls": controls,
-        "files": inventory(package), "logs": inventory(logs), "probes": inventory(probes),
+        "ownership_inputs": ownership, "package_kind": "downstream-patched" if patch_required else "official-cli",
+        "provenance_sha256": sha256(artifact / "build-provenance.json"),
+        "files": inventory(package), "logs": inventory(logs), "probes": inventory(probes), "licenses": inventory(licenses),
         "connected_pairing_qualified": False, "repository": "Vyzerythe/codex",
-        "run_id": os.environ.get("GITHUB_RUN_ID"),
+        "installer_ownership_boundary_qualified": True,
+        "run_id": run_id,
     })
     print("TODO_VISIBLE_QUALIFICATION_COMPLETE " + sha256(artifact / "qualification.json"), flush=True)
 

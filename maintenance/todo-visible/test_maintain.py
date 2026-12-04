@@ -3,11 +3,14 @@ import ctypes
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
 import unittest
 import uuid
+from unittest.mock import patch
+import maintain
 
 SCRIPT = Path(__file__).with_name("maintain.py")
 SCRATCH = Path(__file__).resolve().parents[2] / "scratch" / "todo-visible-tests"
@@ -129,6 +132,48 @@ class PackageSelection(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("redirected", result.stderr)
         self.assertEqual((root / "current").resolve(), original.resolve())
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction selection")
+    def test_receipt_failure_does_not_switch_and_old_interruption_is_recoverable(self):
+        root, original, digest, _ = self.fixture()
+        with patch.object(maintain, "new_json", side_effect=OSError("receipt unavailable")):
+            with self.assertRaisesRegex(OSError, "receipt unavailable"):
+                maintain.protect(self.home, digest, str(original), .2)
+        self.assertEqual((root / "current").resolve(), original)
+        destination = root / "custom" / original.name
+        # Simulate the older ordering's interruption after switching, before receipt.
+        maintain.retarget(root / "current", destination)
+        maintain.protect(self.home, digest, str(destination), .2)
+        receipts = list((root / "todo-visible-receipts").glob("*.json"))
+        self.assertEqual(len(receipts), 1)
+        self.assertEqual(maintain.read_json(receipts[0])["files"], maintain.inventory(original))
+
+    @unittest.skipUnless(os.name == "nt", "Windows junction selection")
+    def test_daemon_eligibility_requires_exact_native_marker_and_stable_leaf(self):
+        _, original, _, _ = self.fixture()
+        root = self.home / "packages/app-server-daemon"
+        stable = root / "releases/1.2.3-x86_64-pc-windows-msvc"
+        shutil.copytree(original, stable)
+        self.junction(root / "current", stable)
+        marker = root / "auto-update-version"
+        marker.write_text(stable.name + "\n", encoding="utf-8")
+        self.assertFalse(maintain.daemon_status(self.home)["auto_update"])
+        marker.write_text(stable.name, encoding="utf-8")
+        self.assertTrue(maintain.daemon_status(self.home)["auto_update"])
+
+    def test_partial_json_is_not_published_as_an_acceptance_record(self):
+        target = self.home / "receipts/accepted.json"
+        def interrupted(value, stream, **kwargs):
+            stream.write("{")
+            raise OSError("interrupted serialization")
+        with patch.object(maintain.json, "dump", side_effect=interrupted):
+            with self.assertRaisesRegex(OSError, "interrupted serialization"):
+                maintain.new_json(target, {"accepted": True})
+        self.assertFalse(target.exists())
+        maintain.new_json(target, {"accepted": True})
+        with self.assertRaises(FileExistsError):
+            maintain.new_json(target, {"accepted": False})
+        self.assertTrue(maintain.read_json(target)["accepted"])
 
 
 if __name__ == "__main__":

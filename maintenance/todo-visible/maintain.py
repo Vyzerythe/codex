@@ -36,9 +36,15 @@ def sha256(path):
 
 def new_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8", newline="\n") as stream:
+    staged = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".partial")
+    with staged.open("x", encoding="utf-8", newline="\n") as stream:
         json.dump(value, stream, indent=2, sort_keys=True)
         stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    # Windows rename does not overwrite an existing destination. Partial files
+    # never have a public .json name and remain inspectable after an interruption.
+    staged.rename(path)
 
 
 def relative(value):
@@ -147,6 +153,17 @@ def install_lock(root, timeout):
 def retarget(current, destination):
     if not current.is_junction():
         raise ValueError("current is not a junction; selection left unchanged")
+    set_junction_target(current, destination)
+
+
+def create_junction(current, destination):
+    staged = current.with_name(".selection-" + uuid.uuid4().hex + ".staging")
+    staged.mkdir(exist_ok=False)
+    set_junction_target(staged, destination)
+    staged.rename(current)
+
+
+def set_junction_target(current, destination):
     substitute = ("\\??\\" + str(destination.resolve(strict=True))).encode("utf-16-le")
     # MOUNT_POINT_REPARSE_BUFFER: header, substitute name, two UTF-16 NULs.
     data = struct.pack("<IHHHHHH", 0xA0000003, len(substitute) + 12, 0,
@@ -177,19 +194,25 @@ def daemon_status(home):
     metadata = read_json(metadata_path) if metadata_path.is_file() else {}
     executable = selected / relative(metadata.get("entrypoint", "bin/codex.exe"))
     marker = root / "auto-update-version"
-    opted_in = marker.is_file() and marker.read_text(encoding="utf-8").strip() == selected.name
+    opted_in = marker.is_file() and marker.read_text(encoding="utf-8") == selected.name
+    stable_name = re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-(?:aarch64|x86_64)-(?:apple-darwin|pc-windows-msvc|unknown-linux-(?:gnu|musl))", selected.name)
     return {"state": "selected (connection not observed)", "selected": str(selected),
             "version": metadata.get("version", "unknown"),
             "identity": sha256(executable) if executable.is_file() else None,
             "auto_update": opted_in and selected.parent == (root / "releases").resolve()
-            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", metadata.get("version", "")) is not None}
+            and stable_name is not None and executable.is_file()
+            and executable.resolve().is_relative_to(selected)}
 
 
 def status(home):
     root = home / "packages" / "standalone"
     current = root / "current"
     client = {"state": "missing", "protected": False}
-    if current.exists():
+    if current.is_junction() and not current.exists():
+        client = {"state": "dangling selection", "protected": False}
+    elif current.exists() and not current.is_junction():
+        client = {"state": "invalid selection", "protected": False, "reason": "current is not a junction"}
+    elif current.exists():
         selected = current.resolve(strict=True)
         metadata = package_metadata(selected)
         client = {"state": "selected", "selected": str(selected),
@@ -225,6 +248,17 @@ def protect(home, expected_sha256, expected_current, timeout):
         if custom.is_symlink() or custom.is_junction():
             raise ValueError("custom package root is redirected; selection left unchanged")
         if source.parent == custom.resolve():
+            # Recover acceptance after an older protection process switched but
+            # stopped before its receipt. The preserved source is an independent oracle.
+            original = root / "releases" / source.name
+            before = inventory(source)
+            if not original.is_dir() or inventory(original) != before:
+                raise ValueError("protected baseline cannot be reconciled with its preserved original")
+            new_json(root / "todo-visible-receipts" / f"{time.time_ns()}-{uuid.uuid4().hex}.json", {
+                "schema": 1, "kind": "director-accepted-baseline", "previous": str(original),
+                "selected": str(source), "cli_sha256": actual, "files": before,
+                "pairing_qualified": False,
+            })
             return status(home)
         if source.parent != (root / "releases").resolve():
             raise ValueError("selection is outside the expected releases tree")
@@ -245,12 +279,12 @@ def protect(home, expected_sha256, expected_current, timeout):
             if staged.resolve().parent != custom.resolve() or destination.resolve().parent != custom.resolve():
                 raise ValueError("staging target escaped custom root")
             staged.rename(destination)
-        retarget(current, destination)
         new_json(root / "todo-visible-receipts" / f"{time.time_ns()}-{uuid.uuid4().hex}.json", {
             "schema": 1, "kind": "director-accepted-baseline", "previous": str(source),
             "selected": str(destination.resolve()), "cli_sha256": actual, "files": before,
             "pairing_qualified": False,
         })
+        retarget(current, destination)
         return status(home)
 
 

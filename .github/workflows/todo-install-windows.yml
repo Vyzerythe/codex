@@ -6,6 +6,9 @@ on:
       - 'maintenance/todo-install/**'
       - 'maintenance/todo-visible/maintain.py'
       - 'maintenance/todo-visible/scenarios.json'
+      - 'maintenance/todo-visible/contract.py'
+      - 'maintenance/todo-visible/target.json'
+      - 'maintenance/todo-visible/activation-policy.json'
       - '.github/workflows/todo-install-windows.yml'
 permissions:
   contents: read

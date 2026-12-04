@@ -81,12 +81,10 @@ async fn connected_plan_visibility_smoke() -> anyhow::Result<()> {
     use tokio::time::{Duration, timeout};
     let evidence_path = PathBuf::from(std::env::var("TODO_PAIR_EVIDENCE")?);
     let expected_home = PathBuf::from(std::env::var("TODO_PAIR_HOME")?).canonicalize()?;
-    let endpoint = resolve_remote_addr("unix://")?;
+    let endpoint = resolve_remote_addr("unix://").map_err(|error| anyhow::anyhow!("{error}"))?;
     let RemoteAppServerEndpoint::UnixSocket { socket_path } = endpoint else {
         anyhow::bail!("expected local socket");
     };
-    let socket_path = codex_app_server_client::verified_local_daemon_socket(socket_path.as_path())?
-        .ok_or_else(|| anyhow::anyhow!("default socket is not a verified local daemon"))?;
     let args = RemoteAppServerConnectArgs {
         required_human_approval: false,
         endpoint: RemoteAppServerEndpoint::UnixSocket { socket_path },
@@ -186,6 +184,10 @@ async fn connected_plan_visibility_smoke() -> anyhow::Result<()> {
                 Some(AppServerEvent::ServerNotification(notification)) => {
                     if let ServerNotification::TurnCompleted(completed) = &*notification {
                         if completed.thread_id == thread_id && completed.turn.id == turn_id {
+                            anyhow::ensure!(
+                                completed.turn.status == AppServerTurnStatus::Completed,
+                                "diagnostic turn did not complete successfully"
+                            );
                             return plan_observed.ok_or_else(|| {
                                 anyhow::anyhow!("diagnostic ended without the requested plan")
                             });
@@ -194,7 +196,11 @@ async fn connected_plan_visibility_smoke() -> anyhow::Result<()> {
                     if let ServerNotification::TurnPlanUpdated(plan) = *notification {
                         if plan.thread_id == thread_id
                             && plan.turn_id == turn_id
-                            && plan.plan.iter().any(|p| p.step == MARKER)
+                            && plan.plan.iter().any(|p| {
+                                p.step == MARKER
+                                    && p.status
+                                        == codex_app_server_protocol::TurnPlanStepStatus::InProgress
+                            })
                         {
                             plan_observed = Some(ServerNotification::TurnPlanUpdated(plan));
                         }
@@ -247,5 +253,91 @@ async fn connected_plan_visibility_smoke() -> anyhow::Result<()> {
         }),
     )?;
     output.write_all(b"\n")?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires an explicitly staged package in a private synthetic home"]
+async fn package_boundary_smoke() -> anyhow::Result<()> {
+    use crate::update_action::UpdateAction;
+    use codex_install_context::{InstallContext, InstallMethod};
+    let home = PathBuf::from(std::env::var("CODEX_HOME")?).canonicalize()?;
+    let package = PathBuf::from(std::env::var("TODO_PACKAGE_PATH")?).canonicalize()?;
+    anyhow::ensure!(
+        package.parent() == Some(home.join("packages/standalone/custom").as_path()),
+        "package probe requires the real private-home geometry"
+    );
+    let context = InstallContext::from_exe(false, Some(&package.join("bin/codex.exe")), None);
+    anyhow::ensure!(
+        context.method == InstallMethod::Other,
+        "protected package classified as managed"
+    );
+    anyhow::ensure!(
+        UpdateAction::from_install_context(&context).is_none(),
+        "protected package has a stock TUI update action"
+    );
+    anyhow::ensure!(
+        context.rg_command().canonicalize()? == package.join("codex-path/rg.exe").canonicalize()?,
+        "CLI resolver did not select bundled search"
+    );
+    anyhow::ensure!(
+        context.code_mode_host_program().canonicalize()?
+            == package
+                .join("bin/codex-code-mode-host.exe")
+                .canonicalize()?,
+        "CLI resolver did not select matching code-mode host"
+    );
+    let config = ConfigBuilder::default()
+        .codex_home(home.clone())
+        .without_project_context()
+        .build()
+        .await?;
+    let settings = crate::local_settings::LocalSettings::from_layers(
+        &config.codex_home,
+        &config.config_layer_stack,
+    )?;
+    anyhow::ensure!(
+        settings.tui.collapse_turn_details,
+        "effective client configuration disabled tool collapsing"
+    );
+    let negative_home = home.join("config-negative-control");
+    std::fs::create_dir(&negative_home)?;
+    let mut negative_config = std::fs::File::create_new(negative_home.join("config.toml"))?;
+    negative_config.write_all(b"[tui]\ncollapse_turn_details = false\n")?;
+    drop(negative_config);
+    let negative = ConfigBuilder::default()
+        .codex_home(negative_home)
+        .without_project_context()
+        .build()
+        .await?;
+    let negative_settings = crate::local_settings::LocalSettings::from_layers(
+        &negative.codex_home,
+        &negative.config_layer_stack,
+    )?;
+    anyhow::ensure!(
+        !negative_settings.tui.collapse_turn_details,
+        "configuration negative control ignored its private file"
+    );
+    let positive = home.join("packages/standalone/releases/classifier-positive");
+    for directory in ["bin", "codex-path", "codex-resources"] {
+        std::fs::create_dir_all(positive.join(directory))?;
+    }
+    std::fs::File::create_new(positive.join("bin/codex.exe"))?;
+    std::fs::copy(
+        package.join("codex-package.json"),
+        positive.join("codex-package.json"),
+    )?;
+    let managed = InstallContext::from_exe(false, Some(&positive.join("bin/codex.exe")), None);
+    anyhow::ensure!(
+        matches!(managed.method, InstallMethod::Standalone { .. }),
+        "managed classifier positive control failed"
+    );
+    anyhow::ensure!(
+        UpdateAction::from_install_context(&managed).is_some(),
+        "managed action positive control failed"
+    );
+    println!(
+        "TODO_PACKAGE_BOUNDARY_PASS classifier, action, helpers, effective configuration and managed positive control"
+    );
     Ok(())
 }

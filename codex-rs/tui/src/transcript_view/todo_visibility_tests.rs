@@ -111,6 +111,20 @@ fn todo_visibility_native_steps_and_statuses() {
             .modifier
             .contains(Modifier::CROSSED_OUT)
     }));
+    let step_style = |label: &str| {
+        let (y, line) = output
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(label))
+            .unwrap();
+        let byte = line.find(label).unwrap();
+        let x = line[..byte].chars().count() as u16;
+        buffer[(x, y as u16)].modifier
+    };
+    assert!(step_style("active-step").contains(Modifier::BOLD));
+    assert!(!step_style("active-step").contains(Modifier::DIM));
+    assert!(step_style("waiting-step").contains(Modifier::DIM));
+    assert!(!step_style("waiting-step").contains(Modifier::BOLD));
 }
 
 #[test]
@@ -172,7 +186,7 @@ fn todo_visibility_later_updates_refresh_progress() {
 }
 
 #[test]
-fn todo_visibility_reconstructed_history_remains_visible() {
+fn todo_visibility_reconstructed_cells_remain_visible() {
     let args: UpdatePlanArgs =
         serde_json::from_str(r#"{"plan":[{"step":"restored-step","status":"in_progress"}]}"#)
             .unwrap();

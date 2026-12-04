@@ -3,7 +3,7 @@
   "todo_visibility_ordinary_tools_stay_collapsed",
   "todo_visibility_completion_does_not_hide_checklist",
   "todo_visibility_later_updates_refresh_progress",
-  "todo_visibility_reconstructed_history_remains_visible",
+  "todo_visibility_reconstructed_cells_remain_visible",
   "todo_visibility_long_plan_expands_and_reflows",
   "todo_visibility_no_plan_keeps_normal_tool_behavior",
   "todo_visibility_notification_dispatch_renders_plan"

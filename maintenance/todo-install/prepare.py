@@ -7,7 +7,8 @@ import time
 import uuid
 
 import maintain as base
-from github_artifact import REPO
+import contract
+from github_artifact import REPO, candidate_status
 
 
 def prepare(home, version):
@@ -31,14 +32,17 @@ def prepare(home, version):
     run("remote", "add", "origin", "https://github.com/" + REPO + ".git")
     run("fetch", "--depth=1", "origin", "refs/heads/feature/todo-preservation")
     commit = run("rev-parse", "FETCH_HEAD")
+    if commit != contract.control_commit():
+        raise ValueError("remote maintenance controller differs from the accepted local revision; review/deploy it before preparing candidates")
     branch = "todo-candidate/" + version
     # Existing different candidate refs are never overwritten or force-pushed.
     existing = run("ls-remote", "--heads", "origin", "refs/heads/" + branch)
-    if existing:
+    if existing and existing.split()[0] != commit:
         raise ValueError("candidate branch already exists; inspect its run or use maintainer repair")
-    run("push", "origin", "FETCH_HEAD:refs/heads/" + branch)
+    if not existing:
+        run("push", "origin", "FETCH_HEAD:refs/heads/" + branch)
     record = {"schema": 1, "requested_version": version, "branch": branch,
               "control_commit": commit, "state": "requested (not qualified)", "requested_at_ns": time.time_ns()}
     base.new_json(home / "packages/standalone/todo-visible-requests" / f"{record['requested_at_ns']}.json", record)
-    return {**record, "runs": "https://github.com/" + REPO + "/actions/workflows/todo-visible-windows.yml",
+    return {**candidate_status(record), "runs": "https://github.com/" + REPO + "/actions/workflows/todo-candidate-windows.yml",
             "next": "After a successful run: codex-maintain install --version " + version + " --run <run-id>"}

@@ -14,6 +14,7 @@ import zipfile
 
 REPO = "Vyzerythe/codex"
 WORKFLOW = ".github/workflows/todo-visible-windows.yml"
+WORKFLOWS = {WORKFLOW, ".github/workflows/todo-candidate-windows.yml"}
 
 
 class SafeRedirect(urllib.request.HTTPRedirectHandler):
@@ -50,8 +51,8 @@ def credential():
     return values["password"]
 
 
-def api(path, token):
-    request = urllib.request.Request("https://api.github.com/repos/" + REPO + "/" + path,
+def api(path, token, repository=REPO):
+    request = urllib.request.Request("https://api.github.com/repos/" + repository + "/" + path,
         headers={"User-Agent": "todo-visible-maintenance", "Accept": "application/vnd.github+json",
                  "Authorization": "Bearer " + token})
     try:
@@ -67,12 +68,44 @@ def verify_run(run):
         raise ValueError("qualification run belongs to a different repository")
     if run.get("head_repository", {}).get("full_name", "").lower() != REPO.lower():
         raise ValueError("qualification source is not the trusted fork")
-    if run.get("path") != WORKFLOW or run.get("event") not in ("push", "workflow_dispatch"):
+    if run.get("path") not in WORKFLOWS or run.get("event") not in ("push", "workflow_dispatch"):
         raise ValueError("run is not the accepted qualification workflow/event")
     if branch != "feature/todo-preservation" and not branch.startswith("todo-candidate/"):
         raise ValueError("run is not on a maintained candidate branch")
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         raise ValueError("native qualification run is not successfully completed")
+
+
+def upstream_commit(version):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
+        raise ValueError("an exact upstream version is required")
+    token = credential()
+    value = api("git/ref/tags/rust-v" + version, token, "openai/codex")["object"]
+    for _ in range(5):
+        if value.get("type") == "commit" and re.fullmatch(r"[0-9a-f]{40}", value.get("sha", "")):
+            return value["sha"]
+        if value.get("type") != "tag":
+            break
+        value = api("git/tags/" + value["sha"], token, "openai/codex")["object"]
+    raise ValueError("requested upstream tag did not resolve to one commit")
+
+
+def candidate_status(request):
+    try:
+        query = urllib.parse.urlencode({"branch": request["branch"], "event": "push", "per_page": 100})
+        runs = api("actions/runs?" + query, credential())["workflow_runs"]
+        matches = [run for run in runs if run.get("head_sha") == request["control_commit"]
+                   and run.get("path") in WORKFLOWS]
+        if not matches:
+            return {**request, "state": "awaiting workflow", "reason": "no matching workflow run observed"}
+        run = max(matches, key=lambda item: item["id"])
+        state = "workflow passed; package verification pending" if run.get("conclusion") == "success" else run.get("status", "unknown")
+        if run.get("status") == "completed" and run.get("conclusion") != "success":
+            state = "blocked: " + str(run.get("conclusion"))
+        return {**request, "state": state, "run_id": run["id"], "run_url": run.get("html_url"),
+                "reason": run.get("conclusion") if state.startswith("blocked") else None}
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        return {**request, "state": "unavailable", "reason": str(error)}
 
 
 def extract_archive(archive, destination):

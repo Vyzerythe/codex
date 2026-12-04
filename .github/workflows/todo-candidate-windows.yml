@@ -1,0 +1,9 @@
+name: Todo-visible candidate qualification
+on:
+  push:
+    branches: ['todo-candidate/**']
+permissions:
+  contents: read
+jobs:
+  candidate:
+    uses: ./.github/workflows/todo-visible-windows.yml

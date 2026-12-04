@@ -2,7 +2,14 @@
 import re
 
 
+def strip_terminal_controls(output):
+    # Production color detection can write OSC queries inside a harness result
+    # line even with CARGO_TERM_COLOR=never. Remove transport styling only.
+    return re.sub(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))", "", output)
+
+
 def results(output, expected):
+    output = strip_terminal_controls(output)
     found = {}
     for line in output.splitlines():
         match = re.match(r"^test \S*::(todo_visibility_\w+) \.\.\. (ok|FAILED|ignored)\s*$", line)

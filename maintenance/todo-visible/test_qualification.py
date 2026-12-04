@@ -22,6 +22,10 @@ class Qualification(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory"):
             assess("error[E0432]: unresolved import", 101, EXPECTED, "unpatched")
 
+    def test_terminal_color_queries_do_not_hide_a_real_test_result(self):
+        native = output(["FAILED", "FAILED", "ok"]).replace("... FAILED", "... \x1b]10;?\x1b\\\x1b]11;?\x1b\\FAILED", 1)
+        self.assertTrue(assess(native, 101, EXPECTED, "unpatched")["accepted"])
+
     def test_missing_or_ignored_scenario_cannot_pass(self):
         for data in (output(["ok", "ok"]), output(["ok", "ignored", "ok"])):
             with self.assertRaises(ValueError):

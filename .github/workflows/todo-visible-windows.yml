@@ -4,19 +4,19 @@ on:
   push:
     branches:
       - feature/todo-preservation
-      - 'todo-candidate/**'
     paths:
       - 'maintenance/todo-visible/**'
       - 'codex-rs/tui/src/transcript_view/todo_visibility_tests.rs'
       - 'codex-rs/tui/src/chatwidget/tests/maintained_pair_check.rs'
       - '.github/workflows/todo-visible-windows.yml'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: todo-visible-${{ github.ref }}
+  group: todo-visible-windows-native
   cancel-in-progress: false
 
 jobs:

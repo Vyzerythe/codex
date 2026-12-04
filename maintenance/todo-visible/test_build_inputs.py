@@ -6,9 +6,20 @@ import unittest
 import uuid
 
 from build import normalize_workspace_lock
+from contract import source_digest
+from maintain import sha256
 
 
 class BuildInputs(unittest.TestCase):
+    def test_source_checkout_newlines_do_not_weaken_binary_hashes(self):
+        root = Path(__file__).resolve().parents[2] / "scratch/todo-visible-tests" / uuid.uuid4().hex
+        root.mkdir(parents=True)
+        lf, crlf = root / "lf.txt", root / "crlf.txt"
+        lf.write_bytes(b"source\nline\n")
+        crlf.write_bytes(b"source\r\nline\r\n")
+        self.assertEqual(source_digest(lf), source_digest(crlf))
+        self.assertNotEqual(sha256(lf), sha256(crlf))
+
     def test_implicit_path_member_is_normalized_with_explicit_member(self):
         source = Path(__file__).resolve().parents[2] / "scratch/todo-visible-tests" / uuid.uuid4().hex
         cargo = source / "codex-rs"

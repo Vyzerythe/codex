@@ -7,6 +7,7 @@ import time
 import uuid
 
 import maintain as base
+from qualification import strip_terminal_controls
 
 TEST = "chatwidget::tests::maintained_pair_check::connected_plan_visibility_smoke"
 
@@ -64,7 +65,7 @@ def qualify(home, artifact, qualification, control_commit):
         cwd=output, timeout=210, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     with (output / "result.log").open("x", encoding="utf-8") as log:
         log.write(result.stdout + result.stderr)
-    if result.returncode or not re.search(r"^test " + re.escape(TEST) + r" \.\.\. ok$", result.stdout, re.M):
+    if result.returncode or not re.search(r"^test " + re.escape(TEST) + r" \.\.\. ok$", strip_terminal_controls(result.stdout), re.M):
         raise ValueError(f"connected diagnostic did not pass; inspect {output / 'result.log'}")
     proof = base.read_json(evidence)
     after = inputs(home)
@@ -73,7 +74,7 @@ def qualify(home, artifact, qualification, control_commit):
     frame = evidence.with_suffix(".frame.txt")
     if (proof.get("schema") != 1 or proof.get("kind") != "connected-plan-rendered"
             or proof.get("server_version") != before["daemon"]["version"]
-            or Path(proof.get("server_home", "")).resolve() != home.resolve()
+            or not Path(proof.get("server_home", "")).samefile(home)
             or proof.get("probe_control_commit") != control_commit
             or not all(proof.get(key) is True for key in
                        ("plan_rendered", "tools_collapsed", "ephemeral_acknowledged"))

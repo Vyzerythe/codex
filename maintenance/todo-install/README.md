@@ -1,0 +1,121 @@
+# Preserving native todos through updates
+
+This is the personal Windows x64 maintenance path for `Vyzerythe/codex`.
+It preserves visible native checklist contents and status while ordinary tool
+activity remains collapsed. The normal `codex` launcher is unchanged.
+
+Implementation qualification is not yet complete. Cold resumed history does not
+reconstruct native todo updates in the checked upstream version; a scope decision
+is pending rather than treating hand-constructed cells as replay qualification.
+
+Requirements: Windows x64, current Python (`py`, 3.13 or newer), and native Git
+with existing noninteractive GitHub credentials. No sign-in window is opened.
+The command can run directly from this checkout:
+
+```powershell
+py -B maintenance/todo-install/command.py status
+py -B maintenance/todo-install/command.py prepare --version 0.175.0-alpha.27
+```
+
+`prepare` requests exactly that upstream version through a new `todo-candidate/`
+branch and the dedicated Windows qualification workflow. It never selects the
+candidate. An existing candidate branch is not overwritten: inspect its existing
+run, or have the maintainer repair it if its controller differs. Requests and
+status reconcile actual workflow outcomes rather than claiming a ref is a build.
+There is no implicit channel selection,
+schedule, background agent or automatic installation policy.
+
+After the intended fork workflow finishes successfully:
+
+```powershell
+py -B maintenance/todo-install/command.py install --version <exact-version> --run <successful-run-id>
+py -B maintenance/todo-install/command.py qualify-pair
+py -B maintenance/todo-install/command.py status
+```
+
+Installation authenticates the repository, workflow, branch, source commit and
+successful run, checks GitHub's artifact digest, then checks the exact candidate's
+scenario inventory, positive and negative controls, package, helpers, probe and
+logs against the independently accepted local controller and gate revision. A
+new controller must be reviewed and deployed deliberately before its candidates
+are eligible. The requested upstream tag must resolve to the recorded commit.
+The stock ownership function and its actual selection call must pass their
+refusal/positive control. Changed ownership mechanisms block pending review.
+Missing/expired evidence, a failed build, ignored tests, a corrupt file, a stale
+selection or a conflicting package-manager override stops selection.
+
+Complete packages are copied into new immutable `packages/standalone/custom/`
+directories. Selection uses the stock `install.lock`, a single junction retarget
+and readback. It preserves old packages, running executable paths and the ordinary
+launcher. Native startup, bundled search and stock-update refusal are checked
+before selection with a separate synthetic home. New selection affects future
+launches; no terminal is restarted. Interrupted operations are inspected with
+`status`; no unconditional power-loss durability is claimed.
+
+When upstream already passes, retain the verified official package bytes and
+metadata; managed provenance lives beside it. Otherwise only the CLI is rebuilt
+with the presentation fix, using matching official helpers/resources. The initial
+authenticated historical baseline remains required for future-version gates.
+
+`qualify-pair` is an explicit live diagnostic, separate from candidate isolation.
+It uses the compiled candidate's native client SDK to attach to the existing
+default local server, verifies its local peer and reported identity/home, requests
+one ephemeral read-only turn and asks only for a plan update. Acknowledged
+ephemerality is required before starting a model turn. It requires the plan event
+and turn completion, renders that actual notification through ChatWidget and the
+production viewport, and records the frame and identity-bound receipt. Unknown
+identity, incompatible protocol, absent plan, timeout or changed inputs fails
+closed. Failure may leave diagnostic evidence; it never updates, pins or restarts
+the daemon. It rejects approval requests and only interrupts its own diagnostic
+turn on failure. No claim is made about the backend used by an already-open
+terminal. Server selection can change independently after a check.
+
+Status reports the selected client, full package integrity, launcher resolution,
+environment conflicts, last requested candidate, selected daemon and updater
+eligibility. Pairing qualification is invalidated by changes to the client,
+daemon, configuration, overrides or retained evidence. Without a deliberately
+configured channel, upstream freshness remains unknown.
+
+Manual package rollback is explicit and requires an intact prior acceptance
+receipt:
+
+```powershell
+py -B maintenance/todo-install/command.py select-retained --package <retained-custom-directory> --expected-current <inspected-selected-directory>
+py -B maintenance/todo-install/command.py select-retained --package <retained-custom-directory> --expect-missing
+```
+
+This only reselects a retained package. It never restores a database or certifies
+arbitrary upstream downgrades. Check known release migration restrictions before
+choosing a different upstream version. The baseline `protect` command remains
+available for the already director-accepted installation; it is not a bypass for
+accepting a newly downloaded candidate.
+
+The explicit `--expect-missing` repair accepts only an absent/dangling selection
+or an empty ordinary directory left by an older interrupted selection,
+an ordinary protected package and its intact prior acceptance record under the
+same lock. It preserves an old empty placeholder at a sibling path, and publishes
+new junctions only after staging and readback. It preserves existing package paths.
+Acceptance records are fully written and synced before publication, before
+switching, and older interrupted baseline protection can reconcile its missing
+record against the independently preserved original package. Known release
+restrictions are recorded in `activation-policy.json`; a restricted candidate is
+blocked from ordinary activation and surfaced in status.
+
+Downloads, qualification logs, rendered frames, immutable receipts and packages
+are retained locally beyond GitHub's artifact expiry. No credentials are written
+into those records. Hosted artifacts alone are not a permanent package registry.
+If a new version breaks a test adapter, ownership guard, dependency/build boundary
+or behavior assertion, retain the accepted package and repair the candidate.
+When upstream supplies the behavior, retain qualification and prefer removing the
+presentation patch; do not change expected behavior merely to obtain a green run.
+
+Focused Windows checks:
+
+```powershell
+py -B maintenance/todo-visible/test_maintain.py
+py -B maintenance/todo-install/test_install.py
+```
+
+These use synthetic packages and disposable real junctions. They cannot replace
+the off-desktop native rendering/build qualification or the explicit connected
+check.
