@@ -7,6 +7,7 @@ on:
       - 'codex-rs/protocol/**'
       - 'codex-rs/thread-store/**'
       - 'codex-rs/core/src/session/todo.rs'
+      - 'codex-rs/core/src/session/todo_tests.rs'
       - 'codex-rs/core/src/session/world_state.rs'
       - 'codex-rs/core/src/context/world_state/**'
       - 'codex-rs/core/src/agent/history.rs'

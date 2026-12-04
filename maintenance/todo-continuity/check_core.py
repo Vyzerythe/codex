@@ -1,4 +1,4 @@
-"""Compile the actual core and exercise the reserved todo admission boundary.
+"""Exercise native todo admission, publication, model context and child isolation.
 
 Run on the disposable Windows builder. This is component evidence, never a
 package or connected-pair qualification receipt.
@@ -20,6 +20,7 @@ def main():
     v8_environment(ROOT, output, env)
     for name, expected in [
         ("todo_snapshot_tests", 2),
+        ("todo_producer_tests", 2),
         ("todo_context_tests", 5),
         ("todo_inheritance_tests", 3),
         ("context::world_state::tests::", None),

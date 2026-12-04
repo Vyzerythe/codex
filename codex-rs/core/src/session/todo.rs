@@ -20,6 +20,10 @@ use codex_thread_store::todo_history::RestoredTodo;
 use codex_thread_store::todo_history::TodoProvenance;
 use std::collections::HashMap;
 
+#[cfg(test)]
+#[path = "todo_tests.rs"]
+mod todo_producer_tests;
+
 /// Thread scoped, including nested tools and invocations dispatched across turn boundaries.
 #[derive(Default)]
 struct TodoApplicationOrder(tokio::sync::Mutex<TodoRuntimeState>);

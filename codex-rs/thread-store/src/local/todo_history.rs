@@ -104,6 +104,7 @@ fn read_segment(
         text.clear();
         if reader.read_line(&mut text)? == 0 {
             if first
+                || end.is_some_and(|end| next_ordinal.is_none_or(|next| next < end))
                 || (end.is_none()
                     && child_start
                         .is_some_and(|start| next_ordinal.is_none_or(|next| next < start)))
@@ -270,6 +271,15 @@ mod tests {
 
     #[test]
     fn interrupted_or_incomplete_child_reads_fail_explicitly() {
+        let error = read_segment(
+            io::Cursor::new(source(None)),
+            1,
+            Some(8),
+            &mut Vec::new(),
+            || false,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
         let error = read_segment(
             io::Cursor::new(source(None)),
             1,
