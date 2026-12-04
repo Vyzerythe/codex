@@ -23,6 +23,7 @@ mod thread_history;
 mod thread_history_materialization;
 mod thread_rollout_resolver;
 mod thread_sections;
+pub(crate) mod todo_history;
 mod unarchive_thread;
 mod update_thread_metadata;
 

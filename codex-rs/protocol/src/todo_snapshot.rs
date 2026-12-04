@@ -84,11 +84,11 @@ impl TodoSnapshot {
         if name != TODO_TOOL_NAME || namespace.is_some() {
             return Ok(None);
         }
-        if text.len() > MAX_TODO_SNAPSHOT_BYTES {
-            return Err(TodoSnapshotError::TooLarge);
-        }
         if !claims_todo_snapshot(text) {
             return Ok(None);
+        }
+        if text.len() > MAX_TODO_SNAPSHOT_BYTES {
+            return Err(TodoSnapshotError::TooLarge);
         }
         // Parse the original text again, rather than the Value, to reject duplicate fields.
         let wire: WireSnapshot =
@@ -199,6 +199,15 @@ mod tests {
                 .is_none()
         );
         assert!(!claims_todo_snapshot("Plan updated"));
+        assert!(
+            TodoSnapshot::decode(
+                "update_plan",
+                None,
+                &"x".repeat(MAX_TODO_SNAPSHOT_BYTES + 1)
+            )
+            .unwrap()
+            .is_none()
+        );
     }
 
     #[test]

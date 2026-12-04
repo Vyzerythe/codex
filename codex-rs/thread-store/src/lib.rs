@@ -17,6 +17,7 @@ mod store;
 mod thread_attachments;
 mod thread_metadata_sync;
 mod thread_sections;
+pub mod todo_history;
 mod types;
 
 pub use codex_state::AddThreadAttachmentOutcome;

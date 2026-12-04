@@ -1,10 +1,15 @@
-name: Todo continuity protocol checks
+name: Todo continuity component checks
 
 on:
   push:
     branches: [feature/todo-preservation]
     paths:
       - 'codex-rs/protocol/**'
+      - 'codex-rs/thread-store/**'
+      - 'codex-rs/core/src/session/todo.rs'
+      - 'codex-rs/core/src/session/inject.rs'
+      - 'codex-rs/core/src/tools/handlers/plan.rs'
+      - 'maintenance/todo-continuity/**'
       - '.github/workflows/todo-foundation-windows.yml'
   workflow_dispatch:
 
@@ -18,7 +23,7 @@ concurrency:
 jobs:
   protocol:
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 240
     env:
       RUSTUP_TOOLCHAIN: 1.99.1
       CARGO_HOME: D:\c
@@ -34,6 +39,10 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        id: python
+        with:
+          python-version: '3.x'
       - name: Install pinned compiler
         shell: pwsh
         run: |
@@ -63,6 +72,30 @@ jobs:
           if (($output -join "`n") -notmatch 'test result: ok\. 4 passed; 0 failed; 0 ignored;') {
             throw 'Expected protocol checks were not all executed'
           }
+      - name: Exercise complete-history reader and native reducer
+        shell: pwsh
+        working-directory: codex-rs
+        run: |
+          $output = & cargo test --release --locked -p codex-thread-store --lib -j 2 todo_history -- --test-threads=1 2>&1
+          $code = $LASTEXITCODE
+          $output | Write-Output
+          if ($code -ne 0) { throw 'History component checks failed' }
+          if (($output -join "`n") -notmatch 'test result: ok\. 11 passed; 0 failed; 0 ignored;') {
+            throw 'Expected history checks were not all executed'
+          }
+      - name: Compile core and exercise reserved admission
+        shell: pwsh
+        run: |
+          & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-continuity/check_core.py
+          if ($LASTEXITCODE -ne 0) { throw 'Core component checks failed' }
+      - name: Preserve component logs
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: todo-continuity-components-${{ github.run_id }}
+          path: scratch/todo-continuity-core/
+          if-no-files-found: warn
+          retention-days: 30
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         if: always() && steps.cache.outputs.cache-primary-key != '' && steps.cache.outputs.cache-hit != 'true'
         with:
