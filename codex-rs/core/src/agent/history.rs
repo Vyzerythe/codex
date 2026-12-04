@@ -17,6 +17,9 @@ use crate::context::MultiAgentRoleInstructions;
 use crate::context::MultiAgentUsageHint;
 use crate::context::world_state::IncrementalToolsUpdate;
 use crate::context::world_state::PersistentModeState;
+use crate::context::world_state::TODO_CONTEXT_KIND;
+use crate::context::world_state::TODO_SECTION_ID;
+use crate::context::world_state::TodoState;
 use crate::rollout::truncation::unfinished_turn;
 use crate::session::multi_agents::resolve_usage_hints;
 use crate::tasks::InterruptedTurnHistoryMarker;
@@ -73,6 +76,9 @@ fn sanitize_forked_rollout_item(
             return false;
         }
         let explicitly_retained = child_retention == Some(true);
+        if !preserve_fork_prefix && !strip_todo_developer_fragment(&mut envelope.item) {
+            return false;
+        }
         if preserve_fork_prefix
             || explicitly_retained
             || (version.uses_v2_runtime()
@@ -111,10 +117,11 @@ fn sanitize_forked_rollout_item(
             }
             true
         }
-        RolloutItem::WorldState(world_state)
-            if version.uses_v2_runtime() || preserve_fork_prefix =>
-        {
-            world_state.state.remove("multi_agent_usage_hint");
+        RolloutItem::WorldState(world_state) => {
+            world_state.state.remove(TODO_SECTION_ID);
+            if version.uses_v2_runtime() || preserve_fork_prefix {
+                world_state.state.remove("multi_agent_usage_hint");
+            }
             true
         }
         _ => true,
@@ -236,8 +243,23 @@ impl LocalAgentRuntime {
                 ..Default::default()
             });
         }
+        items.retain_mut(|item| strip_todo_developer_fragment(&mut item.item));
         items
     }
+}
+
+fn strip_todo_developer_fragment(item: &mut ResponseItem) -> bool {
+    if !matches!(item, ResponseItem::Message { role, .. } if role == "developer") {
+        return true;
+    }
+    let Some(mut content) = to_annotated_content(item) else {
+        return true;
+    };
+    content.retain(|part| {
+        part.kind().as_str() != TODO_CONTEXT_KIND
+            && !matches!(part.content(), ContentItem::InputText { text } if TodoState::matches_text(text))
+    });
+    !content.is_empty() && set_annotated_content(item, content).is_some()
 }
 
 fn keep_forked_rollout_item(item: &RolloutItem, preserve_context_baselines: bool) -> bool {
@@ -585,4 +607,86 @@ pub(super) async fn prepare_forked_history(
         InitialHistory::Forked(forked_rollout_items),
         destination_history_mode,
     ))
+}
+
+#[cfg(test)]
+mod todo_inheritance_tests {
+    use super::*;
+    use codex_protocol::protocol::WorldStateItem;
+    use serde_json::json;
+
+    fn fragment() -> ResponseItem {
+        ContextualUserFragment::into(TodoState::new(
+            ThreadId::default(),
+            None,
+            Some("Historical fixture".to_owned()),
+            false,
+            true,
+            false,
+        ))
+    }
+
+    #[test]
+    fn preserved_prefix_drops_active_baseline_and_keeps_historical_fragment_bytes() {
+        let original = fragment();
+        let mut items = vec![
+            RolloutItem::WorldState(WorldStateItem::full(
+                serde_json::from_value(json!({
+                    "todo_plan": {"fixture": true}, "other": 1
+                }))
+                .unwrap(),
+            )),
+            RolloutItem::ResponseItem(original.clone().into()),
+        ];
+        assert_eq!(
+            sanitize_agent_fork_prefix(&mut items, 2, MultiAgentVersion::V2),
+            2
+        );
+        let RolloutItem::WorldState(state) = &items[0] else {
+            panic!("checkpoint");
+        };
+        assert!(!state.state.contains_key(TODO_SECTION_ID));
+        assert_eq!(state.state["other"], json!(1));
+        let RolloutItem::ResponseItem(envelope) = &items[1] else {
+            panic!("fragment");
+        };
+        assert_eq!(envelope.item, original);
+    }
+
+    #[test]
+    fn nonpreserved_fork_filters_even_explicitly_retained_parent_todo() {
+        let mut envelope = ResponseItemEnvelope::new(fragment());
+        envelope.metadata = Some(CodexHarnessMetadata {
+            retain_across_windows: Some(true),
+            retain_in_children: Some(true),
+            ..Default::default()
+        });
+        let mut item = RolloutItem::ResponseItem(envelope);
+        assert!(!sanitize_forked_rollout_item(
+            &mut item,
+            MultiAgentVersion::V2,
+            true,
+            false,
+            ThreadHistoryMode::Legacy,
+            |_| true
+        ));
+    }
+
+    #[test]
+    fn fresh_child_filter_preserves_unrelated_parts_of_a_developer_bundle() {
+        let mut item = fragment();
+        let other = ContextualUserFragment::into(DeveloperInstructions::new("Keep this context"));
+        let mut parts = to_annotated_content(&item).unwrap();
+        let other_parts = to_annotated_content(&other).unwrap();
+        let expected_kind = other_parts[0].kind().as_str().to_owned();
+        parts.extend(other_parts);
+        set_annotated_content(&mut item, parts).unwrap();
+        assert!(strip_todo_developer_fragment(&mut item));
+        let remaining = to_annotated_content(&item).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].kind().as_str(), expected_kind);
+        assert!(
+            matches!(remaining[0].content(), ContentItem::InputText { text } if text.contains("Keep this context"))
+        );
+    }
 }

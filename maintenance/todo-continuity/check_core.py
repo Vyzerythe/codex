@@ -18,13 +18,20 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     env = os.environ.copy()
     v8_environment(ROOT, output, env)
-    code, text = run(
-        ["cargo", "test", "--release", "--locked", "-p", "codex-core", "--lib",
-         "-j", "2", "todo_snapshot_tests", "--", "--test-threads=1"],
-        ROOT / "codex-rs", output / "core-admission.log", env, check=False,
-    )
-    if code or not re.search(r"test result: ok\. 2 passed; 0 failed; 0 ignored;", text):
-        raise RuntimeError("native core admission checks did not all pass")
+    for name, expected in [
+        ("todo_snapshot_tests", 2),
+        ("todo_context_tests", 5),
+        ("todo_inheritance_tests", 3),
+        ("context::world_state::tests::", None),
+    ]:
+        code, text = run(
+            ["cargo", "test", "--release", "--locked", "-p", "codex-core", "--lib",
+             "-j", "2", name, "--", "--test-threads=1"],
+            ROOT / "codex-rs", output / (name.replace(":", "_") + ".log"), env, check=False,
+        )
+        result = re.search(r"test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored;", text)
+        if code or not result or int(result[1]) == 0 or (expected is not None and int(result[1]) != expected):
+            raise RuntimeError(f"native core checks did not all pass: {name}")
 
 
 if __name__ == "__main__":

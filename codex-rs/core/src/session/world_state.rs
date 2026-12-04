@@ -217,6 +217,17 @@ impl Session {
             .tool_router
             .exposes_tool(&ToolName::plain("write_stdin"));
         world_state.add_section(sessions);
+        world_state.add_section(
+            self.todo_context_state(
+                turn_context,
+                new_window,
+                turn_context.mode() != codex_protocol::config_types::ModeKind::Plan
+                    && step_context
+                        .tool_router
+                        .exposes_tool(&ToolName::plain("update_plan")),
+            )
+            .await,
+        );
         let extension_metrics = super::extension_metrics::from_session_telemetry(
             step_context.session_telemetry.clone(),
         );

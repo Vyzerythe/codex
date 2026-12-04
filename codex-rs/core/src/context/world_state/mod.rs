@@ -18,6 +18,7 @@ mod plugins_instructions;
 mod realtime;
 #[cfg(test)]
 pub(crate) mod test_support;
+mod todo;
 mod tools;
 mod top_level_tools;
 
@@ -68,6 +69,9 @@ pub(crate) use permissions::PermissionsState;
 pub(crate) use persistent_mode::PersistentModeState;
 pub(crate) use plugins_instructions::PluginsInstructionsState;
 pub(crate) use realtime::RealtimeState;
+pub(crate) use todo::TODO_CONTEXT_KIND;
+pub(crate) use todo::TODO_SECTION_ID;
+pub(crate) use todo::TodoState;
 pub(crate) use tools::ToolsState;
 pub(crate) use top_level_tools::IncrementalToolsUpdate;
 pub(crate) use top_level_tools::TopLevelToolsState;
@@ -189,6 +193,7 @@ trait ErasedWorldStateSection: Send + Sync {
         &self,
         previous: PreviousSectionState<'_, Value>,
         retained: Option<&str>,
+        full_context: bool,
     ) -> SectionTransition;
 }
 
@@ -239,6 +244,7 @@ impl<S: WorldStateSection> ErasedWorldStateSection for S {
         &self,
         previous: PreviousSectionState<'_, Value>,
         retained: Option<&str>,
+        full_context: bool,
     ) -> SectionTransition {
         let typed_snapshot;
         let previous = match previous {
@@ -262,7 +268,11 @@ impl<S: WorldStateSection> ErasedWorldStateSection for S {
             PreviousSectionState::Absent => PreviousSectionState::Absent,
             PreviousSectionState::Unknown => PreviousSectionState::Unknown,
         };
-        let (snapshot, updates) = self.render_retained_diff(previous, retained);
+        let (snapshot, updates) = if full_context {
+            WorldStateSection::render_full(self)
+        } else {
+            self.render_retained_diff(previous, retained)
+        };
         (
             snapshot.map(|snapshot| section_snapshot(self, snapshot).unwrap_or(Value::Null)),
             updates,
@@ -293,6 +303,7 @@ impl ErasedWorldStateSection for ExtensionWorldStateSection {
         &self,
         previous: PreviousSectionState<'_, Value>,
         _retained: Option<&str>,
+        _full_context: bool,
     ) -> SectionTransition {
         let previous = match previous {
             PreviousSectionState::Absent => PreviousWorldStateSection::Absent,
@@ -382,6 +393,11 @@ pub(crate) trait WorldStateSection: Send + Sync + 'static {
 
     /// Whether history recovery needs the most recent match instead of any match.
     const NEEDS_LATEST_FRAGMENT: bool = false;
+
+    /// Full-window assembly cannot rely on calls that existed only in the old window.
+    fn render_full(&self) -> SectionTransition<Self::Snapshot> {
+        self.render_retained_diff(PreviousSectionState::Absent, None)
+    }
 
     fn render_retained_diff(
         &self,
@@ -748,7 +764,8 @@ impl WorldState {
                 continue;
             }
             let (prior, retained) = previous(id, section.as_ref());
-            let (section_snapshot, section_updates) = section.render_diff(prior, retained);
+            let (section_snapshot, section_updates) =
+                section.render_diff(prior, retained, matches!(scope, RenderScope::FullContext));
             // A skipped snapshot retains stored state even if history required a fresh render.
             let section_snapshot = section_snapshot
                 .or_else(|| stored.and_then(|snapshot| snapshot.section(id)).cloned());
