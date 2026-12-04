@@ -9,3 +9,12 @@ diff --git a/codex-rs/tui/src/transcript_view.rs b/codex-rs/tui/src/transcript_v
 +#[cfg(test)]
 +#[path = "transcript_view/todo_visibility_tests.rs"]
 +mod todo_visibility_tests;
+diff --git a/codex-rs/tui/src/chatwidget/tests.rs b/codex-rs/tui/src/chatwidget/tests.rs
+--- a/codex-rs/tui/src/chatwidget/tests.rs
++++ b/codex-rs/tui/src/chatwidget/tests.rs
+@@ -349,2 +349,5 @@
+ #[path = "tests/quick_dials_tests.rs"]
+ mod quick_dials_tests;
++
++#[path = "tests/maintained_pair_check.rs"]
++mod maintained_pair_check;

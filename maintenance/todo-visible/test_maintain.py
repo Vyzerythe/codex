@@ -119,6 +119,17 @@ class PackageSelection(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("lock timeout", result.stderr)
 
+    @unittest.skipUnless(os.name == "nt", "Windows junction selection")
+    def test_matching_destination_junction_cannot_bypass_protection(self):
+        root, original, digest, _ = self.fixture()
+        custom = root / "custom"
+        custom.mkdir()
+        self.junction(custom / original.name, original)
+        result = self.invoke("protect", "--expected-sha256", digest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("redirected", result.stderr)
+        self.assertEqual((root / "current").resolve(), original.resolve())
+
 
 if __name__ == "__main__":
     unittest.main()

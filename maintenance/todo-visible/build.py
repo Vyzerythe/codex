@@ -179,11 +179,15 @@ def build(args):
     if fixture.exists():
         raise ValueError("upstream already owns the downstream fixture path")
     shutil.copyfile(ROOT / "codex-rs/tui/src/transcript_view/todo_visibility_tests.rs", fixture)
+    pair_fixture = source / "codex-rs/tui/src/chatwidget/tests/maintained_pair_check.rs"
+    if pair_fixture.exists():
+        raise ValueError("upstream already owns the downstream probe path")
+    shutil.copyfile(ROOT / "codex-rs/tui/src/chatwidget/tests/maintained_pair_check.rs", pair_fixture)
     lock = normalize_workspace_lock(source)
     shutil.copyfile(source / "codex-rs/Cargo.lock", artifact / "effective-Cargo.lock")
     expected = read_json(CONTROL / "scenarios.json")
     gate_inputs = {name: sha256(path) for name, path in {
-        "fixture": fixture, "scenarios": CONTROL / "scenarios.json",
+        "fixture": fixture, "notification_fixture": pair_fixture, "scenarios": CONTROL / "scenarios.json",
         "qualification": CONTROL / "qualification.py"}.items()}
     env = os.environ.copy()
     env.update({"CARGO_PROFILE_RELEASE_DEBUG": "0", "CARGO_PROFILE_RELEASE_LTO": "false",
@@ -222,6 +226,15 @@ def build(args):
     # Final artifact is built after a normal-environment positive run, never a red-control state.
     code, positive = gate("final-positive")
     controls.append(assess(positive, code, expected, "patched"))
+    executables = re.findall(r"Running unittests .*?\(([^\r\n]+\.exe)\)", positive)
+    if len(executables) != 1:
+        raise ValueError("cannot identify the exact qualified native test executable")
+    probe = Path(executables[0]).resolve(strict=True)
+    if not probe.is_relative_to(Path(env["CARGO_TARGET_DIR"]).resolve()):
+        raise ValueError("native probe executable escaped the build output")
+    probes = artifact / "probes"
+    probes.mkdir()
+    shutil.copyfile(probe, probes / "connected-check.exe")
     run(["cargo", "build", "--release", "--locked", "-p", "codex-cli", "--bin", "codex", "-j", "2"],
         source / "codex-rs", logs / "cli-build.log", env)
     built = Path(env["CARGO_TARGET_DIR"]) / "release/codex.exe"
@@ -261,7 +274,7 @@ def build(args):
         "upstream_version": version, "upstream_commit": upstream_commit,
         "control_commit": control_commit, "gate_inputs": gate_inputs,
         "historical_controls_accepted": True, "controls": controls,
-        "files": inventory(package), "logs": inventory(logs),
+        "files": inventory(package), "logs": inventory(logs), "probes": inventory(probes),
         "connected_pairing_qualified": False, "repository": "Vyzerythe/codex",
         "run_id": os.environ.get("GITHUB_RUN_ID"),
     })

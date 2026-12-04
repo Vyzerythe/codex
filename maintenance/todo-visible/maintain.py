@@ -73,6 +73,8 @@ def package_metadata(package):
 
 
 def inventory(package):
+    if package.is_symlink() or package.is_junction():
+        raise ValueError("package root is redirected")
     result = {}
     for path in sorted(package.rglob("*")):
         if path.is_symlink() or path.is_junction():
@@ -179,7 +181,8 @@ def daemon_status(home):
     return {"state": "selected (connection not observed)", "selected": str(selected),
             "version": metadata.get("version", "unknown"),
             "identity": sha256(executable) if executable.is_file() else None,
-            "auto_update": opted_in and selected.parent == (root / "releases").resolve()}
+            "auto_update": opted_in and selected.parent == (root / "releases").resolve()
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", metadata.get("version", "")) is not None}
 
 
 def status(home):
@@ -228,6 +231,8 @@ def protect(home, expected_sha256, expected_current, timeout):
         before = inventory(source)
         custom.mkdir(exist_ok=True)
         destination = custom / f"{metadata['version']}-{metadata['target']}"
+        if destination.is_symlink() or destination.is_junction() or destination.resolve().parent != custom.resolve():
+            raise ValueError("protected package destination is redirected")
         if destination.exists():
             if inventory(destination) != before:
                 raise ValueError("existing protected package differs; it was not overwritten")

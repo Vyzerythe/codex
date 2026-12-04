@@ -337,3 +337,6 @@ mod security_setup_tests;
 
 #[path = "tests/quick_dials_tests.rs"]
 mod quick_dials_tests;
+
+#[path = "tests/maintained_pair_check.rs"]
+mod maintained_pair_check;

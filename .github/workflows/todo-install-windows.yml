@@ -1,0 +1,29 @@
+name: Todo installer Windows checks
+on:
+  push:
+    branches: [feature/todo-preservation]
+    paths:
+      - 'maintenance/todo-install/**'
+      - 'maintenance/todo-visible/maintain.py'
+      - 'maintenance/todo-visible/scenarios.json'
+      - '.github/workflows/todo-install-windows.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        id: python
+        with:
+          python-version: '3.x'
+      - shell: pwsh
+        run: |
+          & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/test_maintain.py
+          if ($LASTEXITCODE -ne 0) { throw 'Protection checks failed' }
+          & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-install/test_install.py
+          if ($LASTEXITCODE -ne 0) { throw 'Installer checks failed' }
