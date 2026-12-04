@@ -56,17 +56,18 @@ def fetch(url, path):
 
 def normalize_workspace_lock(source):
     cargo = source / "codex-rs"
-    workspace = tomllib.loads((cargo / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
-    versions = {}
-    for member in workspace["members"]:
-        for directory in cargo.glob(member):
-            manifest = directory / "Cargo.toml"
-            package = tomllib.loads(manifest.read_text(encoding="utf-8")).get("package")
-            if package:
-                version = package["version"]
-                versions[package["name"]] = workspace["package"]["version"] if isinstance(version, dict) else version
+    # Cargo automatically includes local path dependencies not listed in members.
+    # --no-deps works with an empty registry cache and does not resolve/fetch dependencies.
+    metadata = subprocess.run(
+        ["cargo", "metadata", "--no-deps", "--offline", "--locked", "--format-version", "1"],
+        cwd=cargo, capture_output=True, text=True, encoding="utf-8", check=True, timeout=60,
+    )
+    metadata = json.loads(metadata.stdout)
+    members = set(metadata["workspace_members"])
+    versions = {p["name"]: p["version"] for p in metadata["packages"] if p["id"] in members}
     lock = cargo / "Cargo.lock"
-    original = lock.read_text(encoding="utf-8")
+    original_bytes = lock.read_bytes()
+    original = original_bytes.decode("utf-8").replace("\r\n", "\n")
     before = tomllib.loads(original)
     blocks = original.split("[[package]]")
     changed = 0
@@ -87,7 +88,7 @@ def normalize_workspace_lock(source):
     # This is generated candidate build input, not an edit to the control checkout.
     lock.write_text(normalized, encoding="utf-8", newline="\n")
     return {"workspace_versions_normalized": changed, "effective_sha256": sha256(lock),
-            "original_sha256": hashlib.sha256(original.encode()).hexdigest()}
+            "original_sha256": hashlib.sha256(original_bytes).hexdigest()}
 
 
 def v8_environment(source, output, env):
