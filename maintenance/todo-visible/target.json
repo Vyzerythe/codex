@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "upstream_version": "0.175.0-alpha.27",
+  "upstream_commit": "03b71bbdd8e8be92d574a8be9499c0a879cf5366",
+  "target": "x86_64-pc-windows-msvc",
+  "requirement": "native-todos-visible-tools-collapsed/v1"
+}

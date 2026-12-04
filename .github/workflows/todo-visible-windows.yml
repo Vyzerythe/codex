@@ -1,0 +1,87 @@
+name: Todo-visible Windows qualification
+
+on:
+  push:
+    branches:
+      - feature/todo-preservation
+      - 'todo-candidate/**'
+    paths:
+      - 'maintenance/todo-visible/**'
+      - 'codex-rs/tui/src/transcript_view/todo_visibility_tests.rs'
+      - '.github/workflows/todo-visible-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: todo-visible-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    runs-on: windows-2022
+    timeout-minutes: 240
+    env:
+      RUSTUP_TOOLCHAIN: 1.99.1
+      CARGO_HOME: D:\c
+      CARGO_TARGET_DIR: D:\t
+      PYTHONUTF8: 1
+      GIT_TERMINAL_PROMPT: 0
+      GCM_INTERACTIVE: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        id: python
+        with:
+          python-version: '3.x'
+      - name: Install pinned compiler
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --no-self-update
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Rust installation failed' }
+      - uses: ./.github/actions/setup-msvc-env
+        with:
+          target: x86_64-pc-windows-msvc
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            D:\c\registry
+            D:\c\git
+            D:\t
+          key: ${{ runner.os }}-todo-rust-1.99.1-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-todo-rust-1.99.1-${{ hashFiles('codex-rs/Cargo.lock') }}-
+      - name: Record builder resources
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory,NumberOfLogicalProcessors
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name,Free,Used
+          rustc -vV
+      - name: Check maintenance boundaries
+        shell: pwsh
+        run: |
+          & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/test_maintain.py
+          if ($LASTEXITCODE -ne 0) { throw 'Package selection checks failed' }
+          & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/test_qualification.py
+          if ($LASTEXITCODE -ne 0) { throw 'Qualification parser checks failed' }
+      - name: Build and qualify requested candidate
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME.StartsWith('todo-candidate/')) {
+            $requestedVersion = $env:GITHUB_REF_NAME.Substring('todo-candidate/'.Length)
+            & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/build.py --version $requestedVersion
+          } else {
+            & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/build.py
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate did not qualify' }
+      - name: Preserve package and qualification evidence
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: todo-visible-windows-${{ github.run_id }}
+          path: scratch/todo-build/artifact/
+          if-no-files-found: error
+          retention-days: 30

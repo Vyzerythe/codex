@@ -1,0 +1,11 @@
+diff --git a/codex-rs/tui/src/transcript_view.rs b/codex-rs/tui/src/transcript_view.rs
+--- a/codex-rs/tui/src/transcript_view.rs
++++ b/codex-rs/tui/src/transcript_view.rs
+@@ -1011,3 +1011,7 @@ mod markdown_copy_tests;
+ #[cfg(test)]
+ #[path = "transcript_view/copy_on_select_tests.rs"]
+ mod copy_on_select_tests;
++
++#[cfg(test)]
++#[path = "transcript_view/todo_visibility_tests.rs"]
++mod todo_visibility_tests;

@@ -1,0 +1,276 @@
+"""Materialize, qualify and package an explicitly selected upstream Windows build.
+
+Run on a disposable Windows builder. The control checkout stays separate from the
+upstream candidate; every generated package and evidence file is created afresh.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import tomllib
+import urllib.request
+
+from maintain import inventory, new_json, read_json, sha256
+from qualification import assess, results
+
+ROOT = Path(__file__).resolve().parents[2]
+CONTROL = Path(__file__).resolve().parent
+TARGET = "x86_64-pc-windows-msvc"
+UPSTREAM = "https://github.com/openai/codex.git"
+
+
+def run(command, cwd, log=None, env=None, check=True):
+    print("RUN " + " ".join(map(str, command)), flush=True)
+    process = subprocess.Popen(list(map(str, command)), cwd=cwd, env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, encoding="utf-8", errors="replace")
+    output = []
+    stream = log.open("x", encoding="utf-8", newline="\n") if log else None
+    try:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            output.append(line)
+            if stream:
+                stream.write(line)
+        code = process.wait()
+    finally:
+        if stream:
+            stream.close()
+    if check and code:
+        raise RuntimeError(f"command exited {code}: {command[0]}")
+    return code, "".join(output)
+
+
+def fetch(url, path):
+    request = urllib.request.Request(url, headers={"User-Agent": "todo-visible-build"})
+    with urllib.request.urlopen(request, timeout=120) as response, path.open("xb") as target:
+        shutil.copyfileobj(response, target)
+
+
+def normalize_workspace_lock(source):
+    cargo = source / "codex-rs"
+    workspace = tomllib.loads((cargo / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+    versions = {}
+    for member in workspace["members"]:
+        for directory in cargo.glob(member):
+            manifest = directory / "Cargo.toml"
+            package = tomllib.loads(manifest.read_text(encoding="utf-8")).get("package")
+            if package:
+                version = package["version"]
+                versions[package["name"]] = workspace["package"]["version"] if isinstance(version, dict) else version
+    lock = cargo / "Cargo.lock"
+    original = lock.read_text(encoding="utf-8")
+    before = tomllib.loads(original)
+    blocks = original.split("[[package]]")
+    changed = 0
+    for index in range(1, len(blocks)):
+        package = tomllib.loads("[[package]]" + blocks[index])["package"][0]
+        if "source" not in package and package["name"] in versions:
+            desired = versions[package["name"]]
+            if package["version"] != desired:
+                blocks[index], count = re.subn(r'(?m)^version = "[^"]+"$',
+                                               f'version = "{desired}"', blocks[index], count=1)
+                if count != 1:
+                    raise ValueError("workspace normalization did not match one version")
+                changed += 1
+    normalized = "[[package]]".join(blocks)
+    after = tomllib.loads(normalized)
+    if [p for p in before["package"] if "source" in p] != [p for p in after["package"] if "source" in p]:
+        raise ValueError("normalization changed an external dependency pin")
+    # This is generated candidate build input, not an edit to the control checkout.
+    lock.write_text(normalized, encoding="utf-8", newline="\n")
+    return {"workspace_versions_normalized": changed, "effective_sha256": sha256(lock),
+            "original_sha256": hashlib.sha256(original.encode()).hexdigest()}
+
+
+def v8_environment(source, output, env):
+    _, output_version = run([sys.executable, source / ".github/scripts/rusty_v8_bazel.py",
+                             "resolved-v8-crate-version"], source)
+    version = output_version.strip()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("invalid resolved rusty_v8 version")
+    prefix = f"rusty_v8_ptrcomp_sandbox_release_{TARGET}"
+    names = [prefix + ".lib.gz", f"src_binding_ptrcomp_sandbox_release_{TARGET}.rs"]
+    manifest = prefix + ".sha256"
+    trusted = source / f"third_party/v8/rusty_v8_{version.replace('.', '_')}_release_manifests.sha256"
+    trusted_rows = {line.split(maxsplit=1)[1].strip(): line.split()[0]
+                    for line in trusted.read_text().splitlines() if line.strip()}
+    destination = output / "v8"
+    destination.mkdir()
+    base = f"https://github.com/openai/codex/releases/download/rusty-v8-v{version}"
+    fetch(f"{base}/{manifest}?cache_bust={time.time_ns()}", destination / manifest)
+    if sha256(destination / manifest) != trusted_rows.get(manifest):
+        raise ValueError("V8 manifest differs from the pinned upstream manifest digest")
+    rows = {line.split(maxsplit=1)[1].strip(): line.split()[0]
+            for line in (destination / manifest).read_text().splitlines() if line.strip()}
+    if set(rows) != set(names):
+        raise ValueError("unexpected V8 artifact manifest")
+    for name in names:
+        fetch(f"{base}/{name}?cache_bust={time.time_ns()}", destination / name)
+        if sha256(destination / name) != rows[name]:
+            raise ValueError(f"V8 checksum mismatch: {name}")
+    env["RUSTY_V8_ARCHIVE"] = str(destination / names[0])
+    env["RUSTY_V8_SRC_BINDING_PATH"] = str(destination / names[1])
+    return {"version": version, "manifest_sha256": sha256(destination / manifest)}
+
+
+def official_package(version, output):
+    release_path = output / "upstream-release.json"
+    fetch(f"https://api.github.com/repos/openai/codex/releases/tags/rust-v{version}", release_path)
+    release = read_json(release_path)
+    if release.get("tag_name") != f"rust-v{version}":
+        raise ValueError("release metadata does not match requested version")
+    assets = {asset["name"]: asset for asset in release["assets"]}
+    archive = f"codex-package-{TARGET}.tar.gz"
+    checksum_name = "codex-package_SHA256SUMS"
+    for name in (checksum_name, archive):
+        asset = assets[name]
+        fetch(asset["browser_download_url"] + f"?cache_bust={time.time_ns()}", output / name)
+        digest = asset.get("digest", "")
+        if not digest.startswith("sha256:") or sha256(output / name) != digest[7:]:
+            raise ValueError(f"release asset digest mismatch: {name}")
+    rows = {line.split(maxsplit=1)[1].strip(): line.split()[0]
+            for line in (output / checksum_name).read_text().splitlines() if line.strip()}
+    if sha256(output / archive) != rows.get(archive):
+        raise ValueError("official package checksum manifest mismatch")
+    official = output / "official"
+    official.mkdir()
+    with tarfile.open(output / archive) as bundle:
+        bundle.extractall(official, filter="data")
+    return official, {"archive_sha256": sha256(output / archive),
+                      "checksum_manifest_sha256": sha256(output / checksum_name)}
+
+
+def build(args):
+    target = read_json(CONTROL / "target.json")
+    version = args.version or target["upstream_version"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
+        raise ValueError("invalid requested upstream version")
+    expected_commit = args.commit or (target["upstream_commit"] if version == target["upstream_version"] else None)
+    output = ROOT / "scratch/todo-build"
+    output.mkdir(parents=True, exist_ok=False)
+    artifact = output / "artifact"
+    artifact.mkdir()
+    logs = artifact / "logs"
+    logs.mkdir()
+    source = output / "source"
+    _, control_commit = run(["git", "rev-parse", "HEAD"], ROOT)
+    control_commit = control_commit.strip()
+    run(["git", "fetch", "--no-tags", "--depth=1", UPSTREAM, f"refs/tags/rust-v{version}"], ROOT)
+    _, upstream_commit = run(["git", "rev-parse", "FETCH_HEAD^{commit}"], ROOT)
+    upstream_commit = upstream_commit.strip()
+    if expected_commit and upstream_commit != expected_commit:
+        raise ValueError("upstream tag does not match the pinned commit")
+    run(["git", "worktree", "add", "--detach", source, upstream_commit], ROOT)
+    workspace_version = tomllib.loads((source / "codex-rs/Cargo.toml").read_text())["workspace"]["package"]["version"]
+    if workspace_version != version:
+        raise ValueError("upstream workspace version differs from requested release")
+    run(["git", "apply", "--check", CONTROL / "test-registration.patch"], source)
+    run(["git", "apply", CONTROL / "test-registration.patch"], source)
+    fixture = source / "codex-rs/tui/src/transcript_view/todo_visibility_tests.rs"
+    if fixture.exists():
+        raise ValueError("upstream already owns the downstream fixture path")
+    shutil.copyfile(ROOT / "codex-rs/tui/src/transcript_view/todo_visibility_tests.rs", fixture)
+    lock = normalize_workspace_lock(source)
+    shutil.copyfile(source / "codex-rs/Cargo.lock", artifact / "effective-Cargo.lock")
+    expected = read_json(CONTROL / "scenarios.json")
+    gate_inputs = {name: sha256(path) for name, path in {
+        "fixture": fixture, "scenarios": CONTROL / "scenarios.json",
+        "qualification": CONTROL / "qualification.py"}.items()}
+    env = os.environ.copy()
+    env.update({"CARGO_PROFILE_RELEASE_DEBUG": "0", "CARGO_PROFILE_RELEASE_LTO": "false",
+                "CARGO_INCREMENTAL": "0", "CARGO_NET_GIT_FETCH_WITH_CLI": "true",
+                "CARGO_TERM_COLOR": "never", "STABLE_GIT_COMMIT": control_commit,
+                "GCM_INTERACTIVE": "0", "GIT_TERMINAL_PROMPT": "0"})
+    v8 = v8_environment(source, output, env)
+    command = ["cargo", "test", "--release", "--locked", "-p", "codex-tui", "--lib",
+               "-j", "2", "todo_visibility_", "--", "--test-threads=1"]
+    controls = []
+
+    def gate(name, override=False):
+        gate_env = env.copy()
+        gate_env.pop("TODO_VISIBILITY_CONTROL_UNCOLLAPSED", None)
+        if override:
+            gate_env["TODO_VISIBILITY_CONTROL_UNCOLLAPSED"] = "1"
+        gate_env["TODO_VISIBILITY_FRAMES"] = str(artifact / "frames" / name)
+        return run(command, source / "codex-rs", logs / f"{name}.log", gate_env, check=False)
+
+    code, native = gate("unpatched")
+    observed = results(native, expected)
+    patch_required = not (code == 0 and all(value == "ok" for value in observed.values()))
+    if patch_required:
+        controls.append(assess(native, code, expected, "unpatched"))
+        run(["git", "apply", "--check", CONTROL / "presentation.patch"], source)
+        run(["git", "apply", CONTROL / "presentation.patch"], source)
+    else:
+        baseline = read_json(CONTROL / "baseline-evidence.json")
+        if baseline.get("gate_inputs") != gate_inputs or not baseline.get("historical_controls_accepted"):
+            raise ValueError("native upstream passes, but this gate has no qualified historical baseline")
+        controls.append({"control": "upstream-native", "accepted": True, "scenarios": observed})
+    code, positive = gate("patched")
+    controls.append(assess(positive, code, expected, "patched"))
+    code, negative = gate("uncollapsed", override=True)
+    controls.append(assess(negative, code, expected, "uncollapsed"))
+    # Final artifact is built after a normal-environment positive run, never a red-control state.
+    code, positive = gate("final-positive")
+    controls.append(assess(positive, code, expected, "patched"))
+    run(["cargo", "build", "--release", "--locked", "-p", "codex-cli", "--bin", "codex", "-j", "2"],
+        source / "codex-rs", logs / "cli-build.log", env)
+    built = Path(env["CARGO_TARGET_DIR"]) / "release/codex.exe"
+    official, release_integrity = official_package(version, output)
+    metadata = read_json(official / "codex-package.json")
+    if metadata.get("version") != version or metadata.get("entrypoint") != "bin/codex.exe":
+        raise ValueError("official package layout/version differs")
+    package = artifact / "package"
+    package.mkdir()
+    for relative_name in inventory(official):
+        if relative_name in ("bin/codex.exe", "codex-package.json", "todo-visible-build.json"):
+            continue
+        destination = package / relative_name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(official / relative_name, destination)
+    (package / "bin").mkdir(exist_ok=True)
+    shutil.copyfile(built, package / "bin/codex.exe")
+    metadata["version"] = version + "+todo-visible." + control_commit[:12]
+    new_json(package / "codex-package.json", metadata)
+    provenance = {"kind": "source-build", "upstream_tag": "rust-v" + version,
+                  "upstream_commit": upstream_commit, "control_commit": control_commit,
+                  "cli_sha256": sha256(built), "lock": lock, "v8": v8,
+                  "presentation_patch_applied": patch_required,
+                  "presentation_patch_sha256": sha256(CONTROL / "presentation.patch"),
+                  "gate_inputs": gate_inputs, "official_inputs": release_integrity,
+                  "toolchain": (source / "codex-rs/rust-toolchain.toml").read_text(),
+                  "python": sys.version,
+                  "release_profile": {key: env[key] for key in env if key.startswith("CARGO_PROFILE_")},
+                  "repository": "Vyzerythe/codex", "run_id": os.environ.get("GITHUB_RUN_ID")}
+    new_json(package / "todo-visible-build.json", provenance)
+    # The packaged executable itself must load from its final package layout.
+    _, loaded_version = run([package / "bin/codex.exe", "--version"], package, logs / "package-version.log", env)
+    if version not in loaded_version:
+        raise ValueError("packaged CLI reports a different upstream version")
+    new_json(artifact / "qualification.json", {
+        "schema": 1, "kind": "render-qualified", "requirement": target["requirement"],
+        "upstream_version": version, "upstream_commit": upstream_commit,
+        "control_commit": control_commit, "gate_inputs": gate_inputs,
+        "historical_controls_accepted": True, "controls": controls,
+        "files": inventory(package), "logs": inventory(logs),
+        "connected_pairing_qualified": False, "repository": "Vyzerythe/codex",
+        "run_id": os.environ.get("GITHUB_RUN_ID"),
+    })
+    print("TODO_VISIBLE_QUALIFICATION_COMPLETE " + sha256(artifact / "qualification.json"), flush=True)
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version")
+    parser.add_argument("--commit")
+    build(parser.parse_args())
