@@ -13,10 +13,14 @@ use codex_protocol::SessionId;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
 use codex_protocol::models::AgentMessageInputContent;
+use codex_protocol::models::FunctionCallOutputBody;
+use codex_protocol::models::FunctionCallOutputContentItem;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::openai_models::ModelInfo;
 use codex_protocol::protocol::InterAgentCommunication;
 use codex_protocol::protocol::MultiAgentVersion;
+use codex_protocol::todo_snapshot::TODO_TOOL_NAME;
+use codex_protocol::todo_snapshot::claims_todo_snapshot;
 use codex_thread_store::PersistContext;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -58,6 +62,26 @@ pub(crate) fn plaintext_agent_messages<'a>(
 
 /// Uploaded files need the admission checks on typed turn input before entering history.
 pub(crate) fn validate_injected_response_item(item: &ResponseItem) -> CodexResult<()> {
+    if let ResponseItem::FunctionCallOutput {
+        name: Some(name),
+        namespace: None,
+        output,
+        ..
+    } = item
+        && name == TODO_TOOL_NAME
+    {
+        let reserved = match &output.body {
+            FunctionCallOutputBody::Text(text) => claims_todo_snapshot(text),
+            FunctionCallOutputBody::ContentItems(parts) => parts.iter().any(|part| {
+                matches!(part, FunctionCallOutputContentItem::InputText { text } if claims_todo_snapshot(text))
+            }),
+        };
+        if reserved {
+            return Err(CodexErr::InvalidRequest(
+                "Todo snapshots are reserved for the native update_plan handler.".to_string(),
+            ));
+        }
+    }
     if item.file_audio_ids().next().is_some() {
         return Err(CodexErr::InvalidRequest(
             "Uploaded audio files must be submitted as turn input.".to_string(),
@@ -351,3 +375,61 @@ impl Session {
 #[cfg(test)]
 #[path = "inject_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod todo_snapshot_tests {
+    use super::*;
+    use codex_protocol::models::FunctionCallOutputPayload;
+
+    fn client_output(
+        name: &str,
+        namespace: Option<&str>,
+        output: FunctionCallOutputPayload,
+    ) -> ResponseItem {
+        ResponseItem::FunctionCallOutput {
+            id: None,
+            call_id: None,
+            name: Some(name.to_owned()),
+            namespace: namespace.map(str::to_owned),
+            output,
+            internal_chat_message_metadata_passthrough: None,
+        }
+    }
+
+    #[test]
+    fn rejects_reserved_client_claims_even_with_future_version_or_structured_body() {
+        let marker = r#"{"type":"codex.todo_snapshot","version":99}"#;
+        for output in [
+            FunctionCallOutputPayload::from_text(marker.to_owned()),
+            FunctionCallOutputPayload::from_content_items(vec![
+                FunctionCallOutputContentItem::InputText {
+                    text: marker.to_owned(),
+                },
+            ]),
+        ] {
+            let error =
+                validate_injected_response_item(&client_output("update_plan", None, output))
+                    .unwrap_err();
+            assert!(
+                matches!(error, CodexErr::InvalidRequest(message) if message == "Todo snapshots are reserved for the native update_plan handler.")
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_unrelated_client_outputs_including_unmarked_update_plan() {
+        let marker = r#"{"type":"codex.todo_snapshot","version":1}"#;
+        for (name, namespace, text) in [
+            ("update_plan", None, "Plan updated"),
+            ("update_plan", Some("client"), marker),
+            ("other", None, marker),
+        ] {
+            validate_injected_response_item(&client_output(
+                name,
+                namespace,
+                FunctionCallOutputPayload::from_text(text.to_owned()),
+            ))
+            .unwrap();
+        }
+    }
+}

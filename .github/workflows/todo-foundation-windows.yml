@@ -1,0 +1,73 @@
+name: Todo continuity protocol checks
+
+on:
+  push:
+    branches: [feature/todo-preservation]
+    paths:
+      - 'codex-rs/protocol/**'
+      - '.github/workflows/todo-foundation-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: todo-continuity-protocol
+  cancel-in-progress: false
+
+jobs:
+  protocol:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: 1.99.1
+      CARGO_HOME: D:\c
+      CARGO_TARGET_DIR: D:\t
+      CARGO_PROFILE_RELEASE_DEBUG: 0
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_INCREMENTAL: 0
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+      CARGO_TERM_COLOR: never
+      GIT_TERMINAL_PROMPT: 0
+      GCM_INTERACTIVE: 0
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install pinned compiler
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --no-self-update
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned compiler installation failed' }
+      - uses: ./.github/actions/setup-msvc-env
+        with:
+          target: x86_64-pc-windows-msvc
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        id: cache
+        with:
+          path: |
+            D:\c\registry
+            D:\c\git
+            D:\t
+          key: ${{ runner.os }}-todo-rust-1.99.1-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}-protocol
+          restore-keys: |
+            ${{ runner.os }}-todo-rust-1.99.1-${{ hashFiles('codex-rs/Cargo.lock') }}-
+      - name: Compile and exercise real protocol codec
+        shell: pwsh
+        working-directory: codex-rs
+        run: |
+          $output = & cargo test --release --locked -p codex-protocol --lib -j 2 todo_snapshot::tests -- --test-threads=1 2>&1
+          $code = $LASTEXITCODE
+          $output | Write-Output
+          if ($code -ne 0) { throw 'Protocol codec checks failed' }
+          if (($output -join "`n") -notmatch 'test result: ok\. 4 passed; 0 failed; 0 ignored;') {
+            throw 'Expected protocol checks were not all executed'
+          }
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: always() && steps.cache.outputs.cache-primary-key != '' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            D:\c\registry
+            D:\c\git
+            D:\t
+          key: ${{ steps.cache.outputs.cache-primary-key }}

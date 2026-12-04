@@ -11,7 +11,7 @@ use codex_protocol::config_types::ModeKind;
 use codex_protocol::models::FunctionCallOutputPayload;
 use codex_protocol::models::ResponseInputItem;
 use codex_protocol::plan_tool::UpdatePlanArgs;
-use codex_protocol::protocol::EventMsg;
+use codex_protocol::todo_snapshot::PLAN_UPDATED_MESSAGE;
 use codex_tools::ToolName;
 use codex_tools::ToolSpec;
 use serde_json::Value as JsonValue;
@@ -19,8 +19,6 @@ use serde_json::Value as JsonValue;
 pub struct PlanHandler;
 
 pub struct PlanToolOutput;
-
-const PLAN_UPDATED_MESSAGE: &str = "Plan updated";
 
 impl ToolOutput for PlanToolOutput {
     fn log_output(&self) -> String {
@@ -68,7 +66,7 @@ impl PlanHandler {
         let ToolInvocation {
             session,
             turn,
-            call_id: _,
+            call_id,
             payload,
             ..
         } = invocation;
@@ -90,8 +88,9 @@ impl PlanHandler {
 
         let args = parse_update_plan_arguments(&arguments)?;
         session
-            .send_event(turn.as_ref(), EventMsg::PlanUpdate(args))
-            .await;
+            .record_todo_update(turn.as_ref(), call_id, args)
+            .await
+            .map_err(|error| FunctionCallError::RespondToModel(error.to_string()))?;
 
         Ok(boxed_tool_output(PlanToolOutput))
     }

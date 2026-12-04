@@ -305,6 +305,7 @@ pub(crate) mod step_settings;
 mod thread_settings;
 pub(crate) mod time_reminder;
 mod token_budget;
+mod todo;
 pub(crate) mod turn;
 pub(crate) mod turn_context;
 mod turn_input;

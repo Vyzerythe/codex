@@ -62,5 +62,6 @@ pub mod review_format;
 pub mod sandbox;
 pub mod security_risk;
 pub mod shell_environment;
+pub mod todo_snapshot;
 pub mod turn_input;
 pub mod user_input;
