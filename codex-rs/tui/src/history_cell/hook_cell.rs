@@ -13,6 +13,7 @@
 use super::HistoryCell;
 use super::handoff_envelope::routine_handoff;
 use super::handoff_feedback::routine_summary;
+use super::hook_instructions::{AuditInstructions, audit_instructions};
 use super::plain_lines;
 use codex_ansi_escape::ansi_escape;
 use codex_app_server_protocol::HookEventName;
@@ -279,6 +280,16 @@ impl HookCell {
     }
 
     fn routine_activity_id(&self) -> Option<String> {
+        let (run_id, text) = self.managed_feedback()?;
+        routine_handoff(text, run_id).map(|request| format!("hook:{run_id}:{request}"))
+    }
+
+    fn audit_instructions(&self) -> Option<AuditInstructions> {
+        let (run_id, text) = self.managed_feedback()?;
+        audit_instructions(text, run_id)
+    }
+
+    fn managed_feedback(&self) -> Option<(&str, &str)> {
         let [run] = self.runs.as_slice() else {
             return None;
         };
@@ -295,7 +306,7 @@ impl HookCell {
         if run.event_name != HookEventName::Stop || entry.kind != HookOutputEntryKind::Feedback {
             return None;
         }
-        routine_handoff(&entry.text, &run.id).map(|request| format!("hook:{}:{request}", run.id))
+        Some((&run.id, &entry.text))
     }
 
     /// Builds only durable completion output; active hooks use the activity summary.
@@ -379,13 +390,18 @@ impl HistoryCell for HookCell {
     ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
         if self.routine_activity_id().is_some() {
             routine_summary(width)
+        } else if let Some(audit) = self.audit_instructions() {
+            audit.compact_lines(width)
         } else {
             self.display_hyperlink_lines(width)
         }
     }
 
     fn activity_ids(&self) -> Vec<String> {
-        self.routine_activity_id().into_iter().collect()
+        self.routine_activity_id()
+            .or_else(|| self.audit_instructions().map(|audit| audit.id))
+            .into_iter()
+            .collect()
     }
 
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {

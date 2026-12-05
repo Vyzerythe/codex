@@ -107,6 +107,7 @@ mod exec;
 mod handoff_envelope;
 mod handoff_feedback;
 mod hook_cell;
+mod hook_instructions;
 mod markdown_render_cache;
 mod mcp;
 mod messages;

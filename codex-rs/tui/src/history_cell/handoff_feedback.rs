@@ -3,6 +3,7 @@
 use super::HistoryCell;
 use super::activity_preview::clipped_line;
 use super::handoff_envelope::routine_handoff;
+use super::hook_instructions::audit_instructions;
 use super::plain_lines;
 use crate::terminal_hyperlinks::HyperlinkLine;
 use ratatui::style::Stylize;
@@ -48,6 +49,8 @@ impl HistoryCell for HookPromptCell {
     fn compact_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
         if routine_handoff(&self.text, &self.run_id).is_some() {
             routine_summary(width)
+        } else if let Some(audit) = audit_instructions(&self.text, &self.run_id) {
+            audit.compact_lines(width)
         } else {
             self.display_hyperlink_lines(width)
         }
@@ -56,6 +59,8 @@ impl HistoryCell for HookPromptCell {
     fn activity_ids(&self) -> Vec<String> {
         if let Some(request) = routine_handoff(&self.text, &self.run_id) {
             vec![format!("hook:{}:{request}", self.run_id)]
+        } else if let Some(audit) = audit_instructions(&self.text, &self.run_id) {
+            vec![audit.id]
         } else {
             Vec::new()
         }
