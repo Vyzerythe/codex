@@ -1,4 +1,5 @@
 name: Todo-visible Windows qualification
+run-name: ${{ inputs.request_id && format('Todo candidate {0} / {1}', inputs.requested_version, inputs.request_id) || github.event.head_commit.message || 'Todo preservation qualification' }}
 
 on:
   push:
@@ -10,7 +11,27 @@ on:
       - 'codex-rs/tui/src/chatwidget/tests/maintained_pair_check.rs'
       - '.github/workflows/todo-visible-windows.yml'
   workflow_dispatch:
+    inputs:
+      requested_version:
+        description: Exact upstream version; empty uses the controller's pinned baseline
+        required: false
+        type: string
+        default: ''
+      request_id:
+        description: Correlation ID from the accepted maintenance command
+        required: false
+        type: string
+        default: ''
   workflow_call:
+    inputs:
+      requested_version:
+        required: false
+        type: string
+        default: ''
+      request_id:
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -75,8 +96,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Complete native feature materialization checks failed' }
       - name: Build and qualify requested candidate
         shell: pwsh
+        env:
+          TODO_REQUESTED_VERSION: ${{ inputs.requested_version }}
         run: |
-          if ($env:GITHUB_REF_NAME.StartsWith('todo-candidate/')) {
+          if ($env:TODO_REQUESTED_VERSION) {
+            & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/build.py --version $env:TODO_REQUESTED_VERSION
+          } elseif ($env:GITHUB_REF_NAME.StartsWith('todo-candidate/')) {
             $requestedVersion = $env:GITHUB_REF_NAME.Substring('todo-candidate/'.Length)
             & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/build.py --version $requestedVersion
           } else {

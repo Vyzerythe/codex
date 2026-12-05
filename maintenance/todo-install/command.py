@@ -264,6 +264,7 @@ def main():
     commands.add_parser("qualify-pair", help="explicitly run one ephemeral plan diagnostic on the default local server")
     preparation = commands.add_parser("prepare", help="request an exact upstream version; never selects it")
     preparation.add_argument("--version", required=True)
+    preparation.add_argument("--retry", action="store_true", help="explicitly retry a failed or unresolved build request")
     args = parser.parse_args()
     try:
         if not math.isfinite(args.lock_timeout) or not 0 <= args.lock_timeout <= 60:
@@ -283,7 +284,7 @@ def main():
         elif args.command == "select-retained":
             result = select_retained(home, args.package, args.expected_current, args.lock_timeout)
         elif args.command == "prepare":
-            result = prepare.prepare(home, args.version)
+            result = prepare.prepare(home, args.version, args.retry)
         elif args.command == "qualify-pair":
             root = home / "packages/standalone"
             selected = (root / "current").resolve(strict=True)

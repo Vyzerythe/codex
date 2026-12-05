@@ -51,12 +51,15 @@ def credential():
     return values["password"]
 
 
-def api(path, token, repository=REPO):
+def api(path, token, repository=REPO, *, method="GET", data=None):
     request = urllib.request.Request("https://api.github.com/repos/" + repository + "/" + path,
+        data=json.dumps(data).encode("utf-8") if data is not None else None, method=method,
         headers={"User-Agent": "todo-visible-maintenance", "Accept": "application/vnd.github+json",
-                 "Authorization": "Bearer " + token})
+                 "Authorization": "Bearer " + token, "Content-Type": "application/json"})
     try:
         with urllib.request.build_opener(SafeRedirect()).open(request, timeout=45) as response:
+            if response.status == 204:
+                return None
             return json.load(response)
     except urllib.error.HTTPError as error:
         raise ValueError(f"GitHub API request failed with HTTP {error.code}") from None
@@ -92,10 +95,12 @@ def upstream_commit(version):
 
 def candidate_status(request):
     try:
-        query = urllib.parse.urlencode({"branch": request["branch"], "event": "push", "per_page": 100})
+        query = urllib.parse.urlencode({"branch": request["branch"], "per_page": 100})
         runs = api("actions/runs?" + query, credential())["workflow_runs"]
         matches = [run for run in runs if run.get("head_sha") == request["control_commit"]
-                   and run.get("path") in WORKFLOWS]
+                   and run.get("path") in WORKFLOWS
+                   and (run.get("display_title") == request["run_name"] if request.get("request_id")
+                        else run.get("event") == "push")]
         if not matches:
             return {**request, "state": "awaiting workflow", "reason": "no matching workflow run observed"}
         run = max(matches, key=lambda item: item["id"])

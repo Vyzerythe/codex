@@ -4,9 +4,10 @@ This is the personal Windows x64 maintenance path for `Vyzerythe/codex`.
 It preserves visible native checklist contents and status while ordinary tool
 activity remains collapsed. The normal `codex` launcher is unchanged.
 
-Implementation qualification is not yet complete. Cold resumed history does not
-reconstruct native todo updates in the checked upstream version; a scope decision
-is pending rather than treating hand-constructed cells as replay qualification.
+Implementation qualification is not yet complete. The downstream continuity
+candidate includes native persistence and cold-reopen checks, but complete
+package/pair qualification and automatic shared update delivery remain unfinished.
+An artifact marked `continuity-candidate` is deliberately ineligible for selection.
 
 Requirements: Windows x64, current Python (`py`, 3.13 or newer), and native Git
 with existing noninteractive GitHub credentials. No sign-in window is opened.
@@ -17,11 +18,16 @@ py -B maintenance/todo-install/command.py status
 py -B maintenance/todo-install/command.py prepare --version 0.175.0-alpha.27
 ```
 
-`prepare` requests exactly that upstream version through a new `todo-candidate/`
-branch and the dedicated Windows qualification workflow. It never selects the
-candidate. An existing candidate branch is not overwritten: inspect its existing
-run, or have the maintainer repair it if its controller differs. Requests and
-status reconcile actual workflow outcomes rather than claiming a ref is a build.
+`prepare` dispatches the accepted Windows qualification workflow for exactly that
+upstream version. It creates no Git refs and never selects the candidate. The
+remote control branch must match the locally accepted controller revision. A
+persisted request ID distinguishes two versions built from that same revision;
+repeated calls reconcile it rather than launch duplicate builds, including when
+the dispatch acknowledgement was lost. A failed or ambiguous request can be
+retried explicitly with `prepare --version <version> --retry`; ordinary polling
+does not retry failures. The existing noninteractive GitHub credential needs
+Actions write permission to dispatch. Requests and status reconcile actual
+workflow outcomes rather than claiming a dispatch is a completed build.
 There is no implicit channel selection,
 schedule, background agent or automatic installation policy.
 
