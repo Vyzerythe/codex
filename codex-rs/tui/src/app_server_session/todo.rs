@@ -452,4 +452,115 @@ mod todo_native_reader_tests {
         assert!(pages.observe("turn", &record("a", "conflict")).is_err());
         assert!(pages.finish(&scope, ThreadHistoryMode::Paginated).is_err());
     }
+
+    #[tokio::test]
+    async fn verified_local_legacy_reader_uses_native_log_and_rejects_lag_corruption_and_foreign_home()
+     {
+        use codex_history::RolloutItem;
+        use codex_protocol::items::FunctionCallOutputItem;
+        use codex_protocol::items::TurnItem;
+        use codex_protocol::protocol::{
+            EventMsg, ItemCompletedEvent, SessionMeta, SessionMetaLine, TurnStartedEvent,
+        };
+        let home = tempfile::tempdir().unwrap();
+        let mut scope = scope();
+        scope.local_home = Some(home.path().to_path_buf());
+        scope.reported_home = Some(home.path().to_string_lossy().into_owned());
+        let directory = home.path().join(codex_rollout::SESSIONS_SUBDIR);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!(
+            "rollout-2026-12-04T00-00-00-{}.jsonl",
+            scope.thread_id
+        ));
+        let ThreadItemPayload::FunctionCallOutput {
+            id,
+            name,
+            namespace,
+            output,
+        } = record("accepted", "saved native plan")
+        else {
+            unreachable!()
+        };
+        let items = [
+            RolloutItem::SessionMeta(Box::new(SessionMetaLine {
+                meta: SessionMeta {
+                    id: scope.thread_id,
+                    ..Default::default()
+                },
+                git: None,
+            })),
+            RolloutItem::EventMsg(EventMsg::TurnStarted(TurnStartedEvent {
+                turn_id: "turn".to_owned(),
+                turn_attribution: None,
+                root_turn_id: None,
+                trace_id: None,
+                started_at: None,
+                model_context_window: None,
+                collaboration_mode_kind: Default::default(),
+            })),
+            RolloutItem::EventMsg(EventMsg::ItemCompleted(ItemCompletedEvent {
+                thread_id: scope.thread_id,
+                turn_id: "turn".to_owned(),
+                content_token_count: None,
+                started_at_ms: None,
+                completed_at_ms: 1,
+                item: TurnItem::FunctionCallOutput(FunctionCallOutputItem {
+                    id,
+                    name,
+                    namespace,
+                    output,
+                }),
+            })),
+        ];
+        let text = items
+            .into_iter()
+            .map(|item| {
+                serde_json::to_string(&codex_rollout::RolloutLine {
+                    timestamp: "2026-12-04T00:00:00Z".to_owned(),
+                    ordinal: None,
+                    item,
+                })
+                .unwrap()
+                    + "\n"
+            })
+            .collect::<String>();
+        std::fs::write(&path, &text).unwrap();
+        let metadata: Thread = serde_json::from_value(serde_json::json!({
+            "id": scope.thread_id.to_string(), "sessionId": scope.thread_id.to_string(), "preview": "",
+            "ephemeral": false, "modelProvider": "openai", "createdAt": 0, "updatedAt": 0,
+            "status": {"type": "idle"}, "path": path, "cwd": home.path(), "cliVersion": "stock",
+            "source": "cli", "turns": [], "historyMode": "legacy",
+        })).unwrap();
+        let result = read_local_legacy(&scope, &metadata).await.unwrap();
+        assert_eq!(
+            result.latest.unwrap().args.plan[0].step,
+            "saved native plan"
+        );
+        scope.frontier = Some(TodoHistoryFrontier {
+            turn_id: "turn".to_owned(),
+            item_id: "not-flushed".to_owned(),
+        });
+        assert!(
+            read_local_legacy(&scope, &metadata)
+                .await
+                .unwrap_err()
+                .contains("frontier")
+        );
+        scope.frontier = None;
+        std::fs::write(&path, format!("{text}invalid-json\n")).unwrap();
+        assert!(
+            read_local_legacy(&scope, &metadata)
+                .await
+                .unwrap_err()
+                .contains("incomplete")
+        );
+        let foreign = tempfile::tempdir().unwrap();
+        scope.reported_home = Some(foreign.path().to_string_lossy().into_owned());
+        assert!(
+            read_local_legacy(&scope, &metadata)
+                .await
+                .unwrap_err()
+                .contains("does not match")
+        );
+    }
 }

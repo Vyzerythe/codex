@@ -38,7 +38,7 @@ def check_components(source, output, env, run):
         ("codex-core", "todo_inheritance_tests", 3),
         ("codex-core", "context::world_state::tests::", None),
         ("codex-tui", "todo_presentation_tests", 13),
-        ("codex-tui", "todo_native_reader_tests", 2),
+        ("codex-tui", "todo_native_reader_tests", 3),
     ]:
         code, text = run(
             ["cargo", "test", "--release", "--locked", "-p", package, "--lib",
