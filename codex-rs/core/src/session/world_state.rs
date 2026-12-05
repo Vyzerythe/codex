@@ -217,14 +217,17 @@ impl Session {
             .tool_router
             .exposes_tool(&ToolName::plain("write_stdin"));
         world_state.add_section(sessions);
+        // Keep complete-history I/O out of the step-assembly future's inline layout.
         world_state.add_section(
-            self.todo_context_state(
-                turn_context,
-                new_window,
-                turn_context.mode() != codex_protocol::config_types::ModeKind::Plan
-                    && step_context
-                        .tool_router
-                        .exposes_tool(&ToolName::plain("update_plan")),
+            Box::pin(
+                self.todo_context_state(
+                    turn_context,
+                    new_window,
+                    turn_context.mode() != codex_protocol::config_types::ModeKind::Plan
+                        && step_context
+                            .tool_router
+                            .exposes_tool(&ToolName::plain("update_plan")),
+                ),
             )
             .await,
         );
