@@ -22,18 +22,37 @@ def check_components(source, output, env, run):
         env[name] = str(runtime_temp.resolve())
     # Catch production integration/type failures before paying for optimized
     # native test executables. This never substitutes for their execution.
-    run(["cargo", "check", "--release", "--locked", "-p", "codex-tui", "--lib", "-j", "2"],
+    run(["cargo", "check", "--release", "--locked", "--keep-going",
+         "-p", "codex-protocol", "-p", "codex-thread-store", "-p", "codex-core",
+         "-p", "codex-tui", "-p", "codex-uds", "--lib", "--tests", "-j", "2"],
         source / "codex-rs", output / "production-typecheck.log", env)
     (output / "production-typecheck.ok").touch(exist_ok=False)
-    run(["cargo", "check", "--release", "--locked", "-p", "codex-core", "--tests", "-j", "2"],
-        source / "codex-rs", output / "core-tests-typecheck.log", env)
-    run(["cargo", "check", "--release", "--locked", "-p", "codex-core", "--test", "todo_continuity", "-j", "2"],
-        source / "codex-rs", output / "cold-lifecycle-typecheck.log", env)
-    run(["cargo", "check", "--release", "--locked", "-p", "codex-tui", "--tests", "-j", "2"],
-        source / "codex-rs", output / "ui-tests-typecheck.log", env)
-    run(["cargo", "build", "--release", "--locked", "-p", "codex-exec-server", "-p", "codex-code-mode-host", "--bins", "-j", "2"],
-        source / "codex-rs", output / "runtime-helpers-build.log", env)
+    failures = []
+    code, _ = run(["cargo", "build", "--release", "--locked", "-p", "codex-exec-server", "-p", "codex-code-mode-host", "--bins", "-j", "2"],
+        source / "codex-rs", output / "runtime-helpers-build.log", env, check=False)
+    if code:
+        failures.append("runtime helper build")
     checks = []
+    fixture_root = output / "persisted-fixtures"
+    fixture_root.mkdir()
+    cold_env = {**env, "TODO_CONTINUITY_FIXTURES": str(fixture_root.resolve())}
+    cold_passed = 0
+    # The actual nested legacy path gets first feedback, without executing it
+    # twice. Both invocations export into the same isolated fixture inventory.
+    for label, selection, options, expected in [
+        ("legacy_nested", ["legacy_nested"], [], 1),
+        ("remaining", [], ["--skip", "legacy_nested"], 3),
+    ]:
+        code, text = run(["cargo", "test", "--release", "--locked", "-p", "codex-core",
+                          "--test", "todo_continuity", "-j", "2", *selection,
+                          "--", "--test-threads=1", *options],
+                         source / "codex-rs", output / f"cold-lifecycle-{label}.log", cold_env, check=False)
+        if code or not re.search(rf"test result: ok\. {expected} passed; 0 failed; 0 ignored;", text):
+            failures.append("cold lifecycle/" + label)
+        else:
+            cold_passed += expected
+    if cold_passed == 4:
+        checks.append({"package": "codex-core", "target": "todo_continuity", "passed": 4, "ignored": 0})
     for package, name, expected in [
         ("codex-protocol", "todo_snapshot::tests", 4),
         ("codex-uds", "implicit_peer_validation_rejects_elevated_listener", 1),
@@ -54,17 +73,11 @@ def check_components(source, output, env, run):
         )
         result = re.search(r"test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored;", text)
         if code or not result or int(result[1]) == 0 or (expected is not None and int(result[1]) != expected):
-            raise RuntimeError(f"native component checks did not all pass: {package}/{name}")
-        checks.append({"package": package, "filter": name, "passed": int(result[1]), "ignored": 0})
-    fixture_root = output / "persisted-fixtures"
-    fixture_root.mkdir()
-    cold_env = {**env, "TODO_CONTINUITY_FIXTURES": str(fixture_root.resolve())}
-    code, text = run(["cargo", "test", "--release", "--locked", "-p", "codex-core", "--test", "todo_continuity",
-                      "-j", "2", "--", "--test-threads=1"],
-                     source / "codex-rs", output / "cold-lifecycle.log", cold_env, check=False)
-    if code or not re.search(r"test result: ok\. 4 passed; 0 failed; 0 ignored;", text):
-        raise RuntimeError("persistent cold-lifecycle scenarios did not all execute successfully")
-    checks.append({"package": "codex-core", "target": "todo_continuity", "passed": 4, "ignored": 0})
+            failures.append(f"{package}/{name}")
+        else:
+            checks.append({"package": package, "filter": name, "passed": int(result[1]), "ignored": 0})
+    if failures:
+        raise RuntimeError("native qualification checks failed: " + ", ".join(failures))
     return checks
 
 

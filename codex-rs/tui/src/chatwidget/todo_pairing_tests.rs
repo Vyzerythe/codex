@@ -6,7 +6,9 @@ use codex_app_server_client::{
     AppServerEvent, RemoteAppServerClient, RemoteAppServerConnectArgs, RemoteAppServerEndpoint,
     resolve_remote_addr,
 };
+use codex_app_server_protocol::TurnStatus as AppServerTurnStatus;
 use codex_app_server_protocol::{ClientRequest, RequestId, ThreadStartResponse, TurnStartResponse};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::os::windows::ffi::OsStringExt;
