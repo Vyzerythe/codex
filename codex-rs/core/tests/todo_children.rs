@@ -11,8 +11,9 @@ use codex_protocol::user_input::UserInput;
 use codex_thread_store::LoadThreadHistoryParams;
 use core_test_support::ThreadIdle;
 use core_test_support::responses::{
-    ev_assistant_message, ev_completed, ev_function_call, ev_function_call_with_namespace,
-    mount_sse_once_match, mount_sse_sequence, sse, sse_response, start_mock_server,
+    ResponseMock, ResponsesRequest, ev_assistant_message, ev_completed, ev_function_call,
+    ev_function_call_with_namespace, mount_sse_once_match, mount_sse_sequence, sse, sse_response,
+    start_mock_server,
 };
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
@@ -24,6 +25,22 @@ use wiremock::{Mock, MockServer, Request};
 
 const PARENT: &str = "TODO_PARENT_OWNED_SENTINEL";
 const CHILD: &str = "TODO_CHILD_OWNED_SENTINEL";
+
+fn only_thread(mock: &ResponseMock, thread: ThreadId) -> ResponsesRequest {
+    // Attribute captures by their actual native owner. Parent and child requests
+    // can interleave; response routing alone is not evidence of identity.
+    let mut requests: Vec<_> = mock
+        .requests()
+        .into_iter()
+        .filter(|request| request.body_json()["client_metadata"]["thread_id"] == thread.to_string())
+        .collect();
+    assert_eq!(
+        requests.len(),
+        1,
+        "one actual child sampling request is required"
+    );
+    requests.pop().unwrap()
+}
 
 fn body(request: &Request) -> Option<Value> {
     let bytes = if request
@@ -231,7 +248,7 @@ async fn todo_child_ownership_and_closed_runtime_reentry(
         .is_none(),
         "parent records are historical context, never the child's active checklist"
     );
-    let inherited = first_child.single_request();
+    let inherited = only_thread(&first_child, child_id);
     let inherited_body = inherited.body_json().to_string();
     if fork == "all" {
         assert!(inherited_body.contains(PARENT));
@@ -327,8 +344,7 @@ async fn todo_child_ownership_and_closed_runtime_reentry(
     })
     .await;
     ThreadIdle::wait(&reopened).await;
-    let prompt = reentry
-        .single_request()
+    let prompt = only_thread(&reentry, child_id)
         .message_input_texts("developer")
         .join("\n");
     let latest = prompt.rsplit_once("<todo_plan>").unwrap().1;
