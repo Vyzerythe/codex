@@ -348,6 +348,7 @@ async fn native_status_detail_keeps_long_plan_steps_and_narrow_layout_accessible
         crate::chatwidget::tests::make_chatwidget_manual_with_sender().await;
     widget.thread_id = Some(owner());
     let mut saved = record("long-source");
+    saved.provenance = TodoRecordProvenance::Reconstructed;
     saved.args.plan = (0..100)
         .map(|index| PlanItemArg {
             step: format!("row {index} end"),
@@ -359,7 +360,9 @@ async fn native_status_detail_keeps_long_plan_steps_and_narrow_layout_accessible
         })
         .collect();
     let generation = widget.begin_todo_restore(owner(), Some(1));
-    widget.finish_todo_restore(generation, Ok(response(Some(saved))));
+    let mut historical = response(Some(saved));
+    historical.update_plan_enabled = Some(false);
+    widget.finish_todo_restore(generation, Ok(historical));
     widget.show_status(None);
     let report = widget.active_status.upgrade().unwrap();
     for width in [12, 80] {
@@ -377,6 +380,12 @@ async fn native_status_detail_keeps_long_plan_steps_and_narrow_layout_accessible
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(" ");
+        let compact = text
+            .chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect::<String>();
+        assert!(compact.contains("Reconstructed"));
+        assert!(compact.contains("disabled"));
         assert!(
             text.split_whitespace()
                 .collect::<Vec<_>>()

@@ -66,6 +66,13 @@ impl UnixStream {
         self.inner.ensure_non_elevated_peer()
     }
 
+    /// Kernel-reported PID of the authenticated non-elevated current-user peer.
+    /// This is connection evidence, not the PID from a mutable daemon record.
+    #[cfg(windows)]
+    pub fn non_elevated_peer_process_id(&self) -> IoResult<u32> {
+        self.inner.non_elevated_peer_process_id()
+    }
+
     /// Connects to `socket_path`.
     pub async fn connect(socket_path: impl AsRef<Path>) -> IoResult<Self> {
         platform::connect_stream(socket_path.as_ref())
@@ -210,6 +217,12 @@ mod platform {
     impl Stream {
         pub(super) fn ensure_non_elevated_peer(&self) -> IoResult<()> {
             crate::windows_peer::ensure_non_elevated_peer(
+                self.0.get_ref().get_ref().as_raw_socket(),
+            )
+        }
+
+        pub(super) fn non_elevated_peer_process_id(&self) -> IoResult<u32> {
+            crate::windows_peer::non_elevated_peer_process_id(
                 self.0.get_ref().get_ref().as_raw_socket(),
             )
         }

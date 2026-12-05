@@ -15,6 +15,10 @@ use std::collections::HashSet;
 #[path = "todo_tests.rs"]
 mod todo_presentation_tests;
 
+#[cfg(all(test, windows))]
+#[path = "todo_pairing_tests.rs"]
+mod todo_pairing_tests;
+
 #[derive(Default)]
 pub(super) struct TodoPresentation {
     owner: Option<ThreadId>,
@@ -40,6 +44,7 @@ pub(super) struct TodoPresentation {
     has_derived_snapshot: bool,
     read_ahead_of_live: bool,
     source_rollout: Option<String>,
+    configured_enabled: Option<bool>,
 }
 
 impl TodoPresentation {
@@ -70,6 +75,7 @@ impl TodoPresentation {
         }
         self.owner = Some(owner);
         self.version = version;
+        self.configured_enabled = None;
         self.generation = uuid::Uuid::new_v4();
         self.live_observed = false;
         self.read_invalidated = false;
@@ -102,6 +108,7 @@ impl TodoPresentation {
         // Rendering dedupe must not discard that first live state transition.
         if live && self.live_seen.insert(key.clone()) {
             self.legacy_live = None;
+            self.configured_enabled = None;
             if !self.has_derived_snapshot
                 || !self.read_ahead_of_live
                 || self.latest.as_ref().is_some_and(|current| {
@@ -152,6 +159,7 @@ impl TodoPresentation {
             self.needs_refresh = true;
             return Ok(None);
         }
+        self.configured_enabled = response.update_plan_enabled;
         if self.legacy_live.is_some() {
             self.unavailable = Some("The last observed live todo has no saved operation identity; recorded history cannot supersede it.".to_owned());
             return Ok(None);
@@ -288,12 +296,41 @@ impl ChatWidget {
         if state.latest.is_none() && state.legacy_live.is_none() && state.unavailable.is_none() {
             return None;
         }
+        let mut notes = Vec::new();
+        if let Some(error) = &state.unavailable {
+            notes.push(error.clone());
+        }
+        if state
+            .latest
+            .as_ref()
+            .is_some_and(|todo| todo.provenance == TodoRecordProvenance::Reconstructed)
+        {
+            notes.push("Reconstructed from a saved successful direct call; older or nested updates may be missing.".to_owned());
+        }
+        if state.configured_enabled == Some(false) {
+            notes.push("Plan updates are disabled in this thread's current configuration; saved todos remain viewable.".to_owned());
+        }
+        if !state.canonical_live() {
+            notes.push(
+                "Capture support is unestablished; future live updates may not be saved."
+                    .to_owned(),
+            );
+        } else if !state.live_observed {
+            notes.push("Older updates may be missing from recorded history.".to_owned());
+        }
         Some(crate::status::StatusTodoInfo {
-            title: if state.legacy_live.is_some() || state.unavailable.is_some() { "Last observed todo" } else if state.live_observed { "Current todo" } else { "Latest recorded todo" },
-            args: state.legacy_live.clone().or_else(|| state.latest.as_ref().map(|todo| todo.args.clone())),
-            note: state.unavailable.clone().or_else(|| (!state.canonical_live())
-                .then(|| "Capture support is unestablished; future live updates may not be saved.".to_owned())).or_else(|| (!state.live_observed)
-                .then(|| "Older updates may be missing from recorded history.".to_owned())),
+            title: if state.legacy_live.is_some() || state.unavailable.is_some() {
+                "Last observed todo"
+            } else if state.live_observed {
+                "Current todo"
+            } else {
+                "Latest recorded todo"
+            },
+            args: state
+                .legacy_live
+                .clone()
+                .or_else(|| state.latest.as_ref().map(|todo| todo.args.clone())),
+            note: (!notes.is_empty()).then(|| notes.join(" ")),
         })
     }
 

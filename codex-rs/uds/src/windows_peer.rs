@@ -23,6 +23,11 @@ use windows_sys::Win32::System::Threading::OpenProcessToken;
 use windows_sys::Win32::System::Threading::PROCESS_QUERY_LIMITED_INFORMATION;
 
 pub(super) fn ensure_non_elevated_peer(socket: RawSocket) -> io::Result<()> {
+    non_elevated_peer_process_id(socket).map(|_| ())
+}
+
+/// Authenticate the socket peer and return the same kernel-reported process ID.
+pub(super) fn non_elevated_peer_process_id(socket: RawSocket) -> io::Result<u32> {
     let mut pid = 0u32;
     let mut returned = 0;
     if unsafe {
@@ -99,5 +104,5 @@ pub(super) fn ensure_non_elevated_peer(socket: RawSocket) -> io::Result<()> {
             ));
         }
     }
-    Ok(())
+    Ok(pid)
 }

@@ -304,4 +304,11 @@ async fn implicit_peer_validation_rejects_elevated_listener() {
         client.ensure_non_elevated_peer().map_err(|err| err.kind()),
         expected
     );
+    assert_eq!(
+        client
+            .non_elevated_peer_process_id()
+            .map_err(|err| err.kind()),
+        expected.map(|()| std::process::id()),
+        "the authenticated PID must identify this actual socket listener"
+    );
 }

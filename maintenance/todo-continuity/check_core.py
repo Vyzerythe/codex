@@ -27,11 +27,14 @@ def check_components(source, output, env, run):
     (output / "production-typecheck.ok").touch(exist_ok=False)
     run(["cargo", "check", "--release", "--locked", "-p", "codex-core", "--test", "todo_continuity", "-j", "2"],
         source / "codex-rs", output / "cold-lifecycle-typecheck.log", env)
+    run(["cargo", "check", "--release", "--locked", "-p", "codex-tui", "--tests", "-j", "2"],
+        source / "codex-rs", output / "ui-tests-typecheck.log", env)
     run(["cargo", "build", "--release", "--locked", "-p", "codex-exec-server", "-p", "codex-code-mode-host", "--bins", "-j", "2"],
         source / "codex-rs", output / "runtime-helpers-build.log", env)
     checks = []
     for package, name, expected in [
         ("codex-protocol", "todo_snapshot::tests", 4),
+        ("codex-uds", "implicit_peer_validation_rejects_elevated_listener", 1),
         ("codex-thread-store", "todo_history", 14),
         ("codex-core", "todo_snapshot_tests", 2),
         ("codex-core", "todo_producer_tests", 3),
@@ -40,6 +43,7 @@ def check_components(source, output, env, run):
         ("codex-core", "context::world_state::tests::", None),
         ("codex-tui", "todo_presentation_tests", 14),
         ("codex-tui", "todo_native_reader_tests", 3),
+        ("codex-tui", "todo_peer_identity_check", 1),
     ]:
         code, text = run(
             ["cargo", "test", "--release", "--locked", "-p", package, "--lib",

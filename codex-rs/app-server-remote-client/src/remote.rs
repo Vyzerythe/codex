@@ -167,6 +167,7 @@ struct RemoteServerMetadata {
 }
 
 pub struct RemoteAppServerClient {
+    local_peer_process_id: Option<u32>,
     command_tx: mpsc::Sender<RemoteClientCommand>,
     event_rx: mpsc::UnboundedReceiver<AppServerEvent>,
     pending_events: VecDeque<AppServerEvent>,
@@ -222,16 +223,29 @@ impl RemoteAppServerClient {
                     .await
             }
             RemoteAppServerEndpoint::UnixSocket { socket_path } => {
-                let (endpoint, stream) =
+                let (endpoint, stream, peer_pid) =
                     connect_unix_socket_endpoint(socket_path, peer_policy).await?;
-                Self::connect_with_stream(channel_capacity, endpoint, stream, initialize_params)
-                    .await
+                let mut client = Self::connect_with_stream(
+                    channel_capacity,
+                    endpoint,
+                    stream,
+                    initialize_params,
+                )
+                .await?;
+                client.local_peer_process_id = peer_pid;
+                Ok(client)
             }
         }
     }
 
     pub fn server_version(&self) -> Option<&str> {
         self.metadata.server_version.as_deref()
+    }
+
+    /// PID authenticated by the implicit Windows socket connection itself.
+    /// Explicit/remote endpoints and other platforms do not establish this proof.
+    pub fn local_peer_process_id(&self) -> Option<u32> {
+        self.local_peer_process_id
     }
 
     pub fn codex_home(&self) -> Option<&str> {
@@ -534,6 +548,7 @@ impl RemoteAppServerClient {
         });
 
         Ok(Self {
+            local_peer_process_id: None,
             command_tx,
             event_rx,
             pending_events: pending_events.into(),
@@ -613,6 +628,7 @@ impl RemoteAppServerClient {
 
     pub async fn shutdown(self) -> IoResult<()> {
         let Self {
+            local_peer_process_id: _,
             command_tx,
             event_rx,
             pending_events: _pending_events,
@@ -810,7 +826,7 @@ async fn connect_websocket_endpoint(
 async fn connect_unix_socket_endpoint(
     socket_path: AbsolutePathBuf,
     peer_policy: SocketPeerPolicy,
-) -> IoResult<(String, WebSocketHandshake<UnixStream>)> {
+) -> IoResult<(String, WebSocketHandshake<UnixStream>, Option<u32>)> {
     let endpoint = format!("unix://{}", socket_path.display());
     let request = websocket_request(UDS_WEBSOCKET_HANDSHAKE_URL).map_err(|err| {
         IoError::new(
@@ -831,11 +847,11 @@ async fn connect_unix_socket_endpoint(
                 "failed to connect to remote app server at `{endpoint}`: {err}"
             ))
         })?;
-    match peer_policy {
-        SocketPeerPolicy::ExplicitEndpoint => {}
+    let peer_pid = match peer_policy {
+        SocketPeerPolicy::ExplicitEndpoint => None,
         #[cfg(windows)]
-        SocketPeerPolicy::NonElevatedCurrentUser => stream.ensure_non_elevated_peer()?,
-    }
+        SocketPeerPolicy::NonElevatedCurrentUser => Some(stream.non_elevated_peer_process_id()?),
+    };
     let websocket_config = remote_websocket_config();
     let stream = timeout(
         CONNECT_TIMEOUT,
@@ -854,7 +870,7 @@ async fn connect_unix_socket_endpoint(
         ))
     })?;
 
-    Ok((endpoint, stream))
+    Ok((endpoint, stream, peer_pid))
 }
 
 fn websocket_request(url: &str) -> Result<Request, TungsteniteError> {
@@ -1124,6 +1140,7 @@ mod tests {
             });
             let worker_abort_handle = worker_handle.abort_handle();
             let client = RemoteAppServerClient {
+                local_peer_process_id: None,
                 command_tx,
                 event_rx,
                 pending_events: VecDeque::new(),
@@ -1173,6 +1190,7 @@ mod tests {
             let _ = delivered_tx.send(result);
         });
         let client = RemoteAppServerClient {
+            local_peer_process_id: None,
             command_tx,
             event_rx,
             pending_events: VecDeque::new(),

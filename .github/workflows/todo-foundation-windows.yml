@@ -6,6 +6,7 @@ on:
     paths:
       - 'codex-rs/protocol/**'
       - 'codex-rs/thread-store/**'
+      - 'codex-rs/uds/**'
       - 'codex-rs/app-server*/**'
       - 'codex-rs/tui/**'
       - 'codex-rs/core/src/session/todo.rs'
@@ -25,7 +26,9 @@ permissions:
 
 concurrency:
   group: todo-continuity-protocol
-  cancel-in-progress: true
+  # Preserve useful native compilation and its cache. GitHub coalesces queued
+  # successors; an observed obsolete failed run can be cancelled explicitly.
+  cancel-in-progress: false
 
 jobs:
   protocol:
