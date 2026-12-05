@@ -22,6 +22,19 @@ py -B maintenance/todo-install/command.py discover --channel stable
 py -B maintenance/todo-install/command.py prepare-latest --channel stable
 ```
 
+To prepare a private controller review snapshot from committed source:
+
+```powershell
+py -B maintenance/todo-install/command.py freeze-controller --build-control <exact-reviewed-build-commit> --output <new-directory>
+```
+
+This records the installer source revision separately from the accepted build
+producer identity. Native source and qualification inputs must still match that
+producer. It copies tracked maintenance source and required gate/ownership inputs
+into a new directory, verifies their bytes and publishes a digest-bound manifest
+last. It neither installs the controller nor qualifies a package. No account home
+or credentials are copied. Failed partial snapshots remain inspectable.
+
 `prepare` dispatches the accepted Windows qualification workflow for exactly that
 upstream version. It creates no Git refs and never selects the candidate. The
 remote control branch must match the locally accepted controller revision. A

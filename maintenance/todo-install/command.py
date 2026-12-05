@@ -21,6 +21,7 @@ import pairing
 import prepare
 import discovery
 import continuity
+import controller
 
 REQUIREMENT = "native-todos-visible-tools-collapsed/v1"
 
@@ -263,6 +264,9 @@ def main():
     parser.add_argument("--lock-timeout", type=float, default=30)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status")
+    freeze = commands.add_parser("freeze-controller", help="create an immutable source snapshot without installing it")
+    freeze.add_argument("--output", type=Path, required=True)
+    freeze.add_argument("--build-control", required=True)
     protect = commands.add_parser("protect")
     protect.add_argument("--expected-sha256", required=True)
     protect.add_argument("--expected-current")
@@ -287,7 +291,9 @@ def main():
         if not math.isfinite(args.lock_timeout) or not 0 <= args.lock_timeout <= 60:
             raise ValueError("invalid bounded lock timeout")
         home = args.home.resolve()
-        if args.command == "protect":
+        if args.command == "freeze-controller":
+            result = controller.freeze(args.output, args.build_control)
+        elif args.command == "protect":
             result = base.protect(home, args.expected_sha256, args.expected_current, args.lock_timeout)
         elif args.command == "install":
             current = home / "packages/standalone/current"
