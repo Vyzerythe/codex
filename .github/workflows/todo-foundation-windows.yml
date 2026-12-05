@@ -15,6 +15,7 @@ on:
       - 'codex-rs/core/src/agent/history.rs'
       - 'codex-rs/core/src/session/inject.rs'
       - 'codex-rs/core/src/tools/handlers/plan.rs'
+      - 'codex-rs/core/tests/todo_continuity.rs'
       - 'maintenance/todo-continuity/**'
       - '.github/workflows/todo-foundation-windows.yml'
   workflow_dispatch:
@@ -67,33 +68,7 @@ jobs:
           key: ${{ runner.os }}-todo-rust-1.99.1-${{ hashFiles('codex-rs/Cargo.lock') }}-${{ github.sha }}-protocol
           restore-keys: |
             ${{ runner.os }}-todo-rust-1.99.1-${{ hashFiles('codex-rs/Cargo.lock') }}-
-      - name: Compile and exercise real protocol codec
-        shell: pwsh
-        working-directory: codex-rs
-        run: |
-          $output = & cargo test --release --locked -p codex-protocol --lib -j 2 todo_snapshot::tests -- --test-threads=1 2>&1
-          $code = $LASTEXITCODE
-          New-Item -ItemType Directory -Force -Path ../scratch/todo-continuity-logs | Out-Null
-          $output | Out-File -FilePath ../scratch/todo-continuity-logs/protocol.log -Encoding utf8
-          $output | Write-Output
-          if ($code -ne 0) { throw 'Protocol codec checks failed' }
-          if (($output -join "`n") -notmatch 'test result: ok\. 4 passed; 0 failed; 0 ignored;') {
-            throw 'Expected protocol checks were not all executed'
-          }
-      - name: Exercise complete-history reader and native reducer
-        shell: pwsh
-        working-directory: codex-rs
-        run: |
-          $output = & cargo test --release --locked -p codex-thread-store --lib -j 2 todo_history -- --test-threads=1 2>&1
-          $code = $LASTEXITCODE
-          New-Item -ItemType Directory -Force -Path ../scratch/todo-continuity-logs | Out-Null
-          $output | Out-File -FilePath ../scratch/todo-continuity-logs/history.log -Encoding utf8
-          $output | Write-Output
-          if ($code -ne 0) { throw 'History component checks failed' }
-          if (($output -join "`n") -notmatch 'test result: ok\. 11 passed; 0 failed; 0 ignored;') {
-            throw 'Expected history checks were not all executed'
-          }
-      - name: Compile core and exercise admission, context and child ownership
+      - name: Type-check production integration, then execute native component and cold-lifecycle checks
         shell: pwsh
         run: |
           & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-continuity/check_core.py
@@ -104,7 +79,6 @@ jobs:
         with:
           name: todo-continuity-components-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            scratch/todo-continuity-logs/*.log
             scratch/todo-continuity-core/*.log
           if-no-files-found: warn
           retention-days: 30
