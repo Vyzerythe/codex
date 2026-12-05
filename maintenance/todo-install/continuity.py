@@ -1,0 +1,174 @@
+"""Accept complete continuity evidence from an authenticated frozen build.
+
+Acquisition authenticates the workflow and archive; command.py verifies package,
+log and probe inventories before calling this consumer. Package qualification
+does not certify the backend used by any existing terminal.
+"""
+import re
+
+import contract
+import maintain as base
+
+REQUIREMENT = "personal-codex-preservation/v3"
+CASES = {"legacy-direct", "legacy-nested", "paginated-direct", "paginated-nested"}
+COMPONENTS = {
+    ("codex-core", "todo_continuity"): 4,
+    ("codex-core", "todo_children"): 4,
+    ("codex-cli", "daemon_install::tests::no_restart_"): 4,
+    ("codex-protocol", "todo_snapshot::tests"): 4,
+    ("codex-uds", "implicit_peer_validation_rejects_elevated_listener"): 1,
+    ("codex-thread-store", "todo_history"): 14,
+    ("codex-core", "todo_snapshot_tests"): 2,
+    ("codex-core", "todo_producer_tests"): 3,
+    ("codex-core", "todo_context_tests"): 5,
+    ("codex-core", "todo_inheritance_tests"): 3,
+    ("codex-core", "context::world_state::tests::"): None,
+    ("codex-tui", "todo_presentation_tests"): 14,
+    ("codex-tui", "todo_native_reader_tests"): 3,
+    ("codex-tui", "todo_peer_identity_check"): 1,
+    ("codex-tui", "quiet_handoff_"): 5,
+    ("codex-tui", "history_cell::hook_instructions::tests::quiet_hook_audit_"): 2,
+}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError("continuity evidence: " + message)
+
+
+def bound_json(directory, name, expected):
+    path = directory / base.relative(name)
+    require(isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected),
+            "missing digest for " + name)
+    try:
+        require(base.sha256(path) == expected, "changed " + name)
+        return base.read_json(path)
+    except OSError as error:
+        raise ValueError("continuity evidence: unavailable " + name) from error
+
+
+def cases(rows, label):
+    require(isinstance(rows, list) and len(rows) == len(CASES), label + " inventory incomplete")
+    mapped = {row.get("case"): row for row in rows if isinstance(row, dict)}
+    require(set(mapped) == CASES, label + " cases missing or duplicated")
+    return mapped
+
+
+def verify_probe(directory, relative, entry, backend, probe, capture=False):
+    require(isinstance(entry, dict) and entry.get("backend_sha256") == backend
+            and entry.get("probe_sha256") == probe, "probe binary identity differs")
+    proof = bound_json(directory, "logs/packaged-runtime/" + relative + "/restoration.json",
+                       entry.get("evidence_sha256"))
+    frame = directory / base.relative("logs/packaged-runtime/" + relative + "/restoration.frame.txt")
+    require(base.sha256(frame) == entry.get("frame_sha256") == proof.get("frame_sha256"),
+            "rendered frame differs")
+    require(proof.get("server_executable_sha256" if capture else "server_sha256") == backend,
+            "observed socket peer differs")
+    if capture:
+        require(proof.get("schema") == 2 and proof.get("kind") == "connected-todo-continuity"
+                and proof.get("todo_snapshot_version") == 1
+                and all(proof.get(key) is True for key in ("canonical_capture", "plan_rendered",
+                    "tools_collapsed", "canonical_legacy_deduplicated", "ephemeral_acknowledged")),
+                "connected canonical capture/rendering incomplete")
+    else:
+        require(proof.get("schema") == 1 and proof.get("kind") == "connected-todo-restoration"
+                and all(proof.get(key) is True for key in
+                    ("normal_reader", "restored_rendered", "capture_coverage_honest")),
+                "normal terminal restoration incomplete")
+    return proof
+
+
+def verify(directory, record):
+    require(record.get("requirement") == REQUIREMENT, "unsupported requirement")
+    inventory = bound_json(directory, "personal-inventory.json", record.get("personal_inventory_sha256"))
+    require(inventory == base.read_json(contract.ROOT / "maintenance/personal-preservation/inventory.json"),
+            "personal feature inventory differs from the accepted controller")
+    coverage = bound_json(directory, "inventory-coverage.json", record.get("inventory_coverage_sha256"))
+    require(coverage.get("source_commit") == record["control_commit"]
+            and coverage.get("requirement") == REQUIREMENT
+            and coverage.get("kind") == "personal-native-inventory-coverage"
+            and set(coverage.get("features", [])) == {row["id"] for row in inventory["features"]},
+            "source inventory coverage incomplete")
+    provenance = base.read_json(directory / "build-provenance.json")
+    require(provenance.get("control_commit") == record["control_commit"]
+            and provenance.get("upstream_commit") == record["upstream_commit"]
+            and provenance.get("gate_inputs") == record["gate_inputs"], "build provenance differs")
+    feature = record.get("native_feature", {})
+    recipe = base.read_json(contract.ROOT / "maintenance/todo-continuity/recipe.json")
+    require(feature == provenance.get("native_feature") and feature.get("requirement") == REQUIREMENT
+            and feature.get("base_commit") == recipe["native_base_commit"]
+            and feature.get("control_commit") == record["control_commit"]
+            and feature.get("recipe_sha256") == contract.source_digest(
+                contract.ROOT / "maintenance/todo-continuity/recipe.json")
+            and base.sha256(directory / "native-feature.patch") == feature.get("patch_sha256"),
+            "native feature recipe or patch differs")
+    components = record.get("continuity_components", [])
+    require(components == provenance.get("continuity_components")
+            and isinstance(components, list) and len(components) == len(COMPONENTS),
+            "native component inventory incomplete")
+    found = set()
+    for row in components:
+        identity = (row.get("package"), row.get("target", row.get("filter")))
+        require(identity in COMPONENTS and identity not in found, "unknown or duplicated native component")
+        found.add(identity)
+        passed = row.get("passed")
+        require(type(passed) is int and passed > 0 and row.get("ignored") == 0
+                and (COMPONENTS[identity] is None or passed == COMPONENTS[identity]),
+                "required native component did not pass")
+    require(found == set(COMPONENTS), "native component missing")
+    binaries = {name: record["files"][name]["sha256"] for name in
+                ("bin/codex.exe", "bin/codex-exec-server.exe", "bin/codex-code-mode-host.exe")}
+    require(provenance.get("runtime_binaries") == binaries
+            and provenance.get("cli_sha256") == binaries["bin/codex.exe"], "packaged helper identity differs")
+    cold = bound_json(directory, "packaged-cold.json", record.get("packaged_cold_sha256"))
+    require(cold.get("kind") == "packaged-persistent-todo-restoration"
+            and cold.get("backend_sha256") == binaries["bin/codex.exe"], "cold package identity differs")
+    for name, row in cases(cold.get("cases"), "cold restoration").items():
+        require(row.get("restored") is True and row.get("backend_sha256") == binaries["bin/codex.exe"]
+                and isinstance(row.get("native_acceptance_item"), str) and row["native_acceptance_item"]
+                and row.get("bounded_page_excluded_plan") == name.startswith("paginated"),
+                "cold restoration incomplete")
+    runtime = bound_json(directory, "runtime-comparison.json", record.get("runtime_comparison_sha256"))
+    require(runtime.get("schema") == 1 and runtime.get("kind") == "packaged-stock-custom-runtime-comparison"
+            and runtime.get("connected_render_qualified") is True, "runtime comparison incomplete")
+    peers = runtime.get("executables", {})
+    require(set(peers) in ({"custom", "stock"}, {"custom", "stock", "current-stock"})
+            and peers.get("custom") == binaries["bin/codex.exe"]
+            and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in peers.values()),
+            "runtime peer inventory differs")
+    probe = record["probes"]["connected-check.exe"]["sha256"]
+    for name, row in cases(runtime.get("cases"), "runtime comparison").items():
+        require(row.get("canonical_retained") is True and row.get("custom_context_reentry") is True
+                and row.get("future_capture_coverage") == "unverified"
+                and row.get("foreign_update_provenance") == ("recorded" if name.endswith("nested") else "reconstructed"),
+                "mixed-writer context or provenance incomplete")
+        capture_control = row.get("stock_capture_control", {})
+        require(capture_control.get("accepted") is True
+                and capture_control.get("legacy_operation_completed") is True
+                and capture_control.get("canonical_records") == 0
+                and row.get("stock_context_control", {}).get("accepted") is True,
+                "actual capture/context controls incomplete")
+        restorations = row.get("terminal_restoration", {})
+        require(set(restorations) == set(peers), "terminal/server combinations incomplete")
+        items = set()
+        for role, identity in peers.items():
+            proof = verify_probe(directory, name + "/" + role + "-restore", restorations[role], identity, probe)
+            require(proof.get("thread_id") == row.get("thread_id")
+                    and isinstance(proof.get("item_id"), str) and proof["item_id"], "restored owner/item differs")
+            items.add(proof["item_id"])
+        require(len(items) == 1, "stock/custom terminal readers disagree")
+        if name == "legacy-direct":
+            verify_probe(directory, name + "/connected-capture", row.get("connected_capture"), peers["custom"], probe, True)
+        clients = row.get("stock_frontends", {})
+        expected_clients = set(peers) - {"custom"} if name.startswith("legacy") else set()
+        require(set(clients) == expected_clients, "stock frontend combinations incomplete")
+        for role in clients:
+            proof = base.read_json(directory / base.relative(
+                "logs/packaged-runtime/" + name + "/" + role + "-frontend/compatibility.json"))
+            require(proof == clients[role] and proof.get("kind") == "stock-frontend-compatible"
+                    and proof.get("executables") == {"frontend": peers[role], "backend": peers["custom"]}
+                    and proof.get("nested") == name.endswith("nested")
+                    and proof.get("plan_delivered_once") is True and proof.get("turn_completed") is True
+                    and proof.get("durability_claimed") is False, "stock frontend evidence incomplete")
+    return {"kind": "continuity-package-qualified", "requirement": REQUIREMENT,
+            "installed_pairing_qualified": False}

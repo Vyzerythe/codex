@@ -12,12 +12,15 @@ import uuid
 
 VISIBLE = Path(__file__).resolve().parents[1] / "todo-visible"
 sys.path.insert(0, str(VISIBLE))
+sys.path.insert(0, str(VISIBLE.parent / "todo-continuity"))
+from package_reads import private_environment
 import maintain as base
 import contract
 import github_artifact
 import pairing
 import prepare
 import discovery
+import continuity
 
 REQUIREMENT = "native-todos-visible-tools-collapsed/v1"
 
@@ -27,8 +30,11 @@ def verified_artifact(directory, manifest_sha256, control_commit, version, expec
     if base.sha256(manifest) != manifest_sha256:
         raise ValueError("qualification evidence identity changed")
     record = base.read_json(manifest)
-    if (record.get("schema") != 1 or record.get("kind") != "render-qualified"
-            or record.get("requirement") != REQUIREMENT
+    complete = record.get("kind") == "continuity-candidate"
+    requirement = continuity.REQUIREMENT if complete else REQUIREMENT
+    if (record.get("schema") != 1 or record.get("kind") not in ("render-qualified", "continuity-candidate")
+            or record.get("requirement") != requirement
+            or (complete and record.get("render_requirement") != REQUIREMENT)
             or record.get("repository") != github_artifact.REPO
             or record.get("control_commit") != control_commit
             or control_commit != contract.control_commit()
@@ -71,10 +77,16 @@ def verified_artifact(directory, manifest_sha256, control_commit, version, expec
     official = record.get("package_kind") == "official-cli"
     if record.get("package_kind") not in ("official-cli", "downstream-patched"):
         raise ValueError("unsupported qualified package kind")
-    if not (metadata["version"] == version if official else metadata["version"].startswith(version + "+todo-visible.")):
+    if complete:
+        valid_version = not official and metadata["version"] == version + "+todo-preserved." + control_commit[:12]
+    else:
+        valid_version = metadata["version"] == version if official else metadata["version"].startswith(version + "+todo-visible.")
+    if not valid_version:
         raise ValueError("package version does not identify the requested upstream release")
     if base.sha256(directory / "build-provenance.json") != record.get("provenance_sha256"):
         raise ValueError("build provenance differs from the accepted evidence")
+    if complete:
+        continuity.verify(directory, record)
     return record, metadata
 
 
@@ -112,7 +124,7 @@ def status(home):
         client["qualification"] = receipt.get("kind") if receipt else "unrecorded"
         client["integrity"] = "verified" if receipt and base.inventory(selected) == receipt.get("files") else "unqualified"
         client["last_successful_qualification"] = ({"run_id": int(receipt["run_id"]) if receipt.get("run_id") else None, "accepted_at_ns": receipt.get("accepted_at_ns")}
-            if receipt and receipt.get("kind") == "render-qualified" else None)
+            if receipt and receipt.get("kind") in ("render-qualified", "continuity-package-qualified") else None)
     result["pairing"] = pairing.state(home)
     requests = sorted((root / "todo-visible-requests").glob("*.json"))
     result["latest_requested_candidate"] = github_artifact.candidate_status(base.read_json(requests[-1])) if requests else None
@@ -136,8 +148,7 @@ def native_package_check(package, validation_home, probe=None):
         raise ValueError("isolated package copy differs")
     with (validation_home / "config.toml").open("x", encoding="utf-8") as config:
         config.write("[tui]\ncollapse_turn_details = true\n")
-    env = os.environ.copy()
-    env.update({"CODEX_HOME": str(validation_home), "GCM_INTERACTIVE": "0", "GIT_TERMINAL_PROMPT": "0"})
+    env = private_environment(validation_home)
     env["TODO_PACKAGE_PATH"] = str(probe_package)
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     executable = probe_package / "bin/codex.exe"
@@ -205,7 +216,8 @@ def install_artifact(home, artifact, manifest_sha256, control_commit, version,
         if base.inventory(destination) != record["files"]:
             raise ValueError("package changed during qualification")
         base.new_json(root / "todo-visible-receipts" / f"{time.time_ns()}-{uuid.uuid4().hex}.json", {
-            "schema": 1, "kind": "render-qualified", "previous": str(previous),
+            "schema": 1, "kind": "continuity-package-qualified" if record["kind"] == "continuity-candidate" else "render-qualified", "previous": str(previous),
+            "requirement": record["requirement"],
             "selected": str(destination.resolve()), "files": record["files"],
             "control_commit": control_commit, "manifest_sha256": manifest_sha256,
             "run_id": int(record["run_id"]), "native": diagnostics, "artifact": str(artifact),
@@ -299,8 +311,8 @@ def main():
             selected = (root / "current").resolve(strict=True)
             matching = records(root, selected)
             receipt = matching[-1] if matching else None
-            if not receipt or receipt.get("kind") != "render-qualified":
-                raise ValueError("selected client has no render-qualified probe artifact")
+            if not receipt or receipt.get("kind") not in ("render-qualified", "continuity-package-qualified"):
+                raise ValueError("selected client has no qualified probe artifact")
             artifact = Path(receipt["artifact"])
             qualification, _ = verified_artifact(artifact, receipt["manifest_sha256"],
                 receipt["control_commit"], base.package_metadata(selected)["version"].split("+", 1)[0], receipt["upstream_commit"])

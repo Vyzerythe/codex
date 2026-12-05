@@ -7,7 +7,9 @@ activity remains collapsed. The normal `codex` launcher is unchanged.
 Implementation qualification is not yet complete. The downstream continuity
 candidate includes native persistence and cold-reopen checks, but complete
 package/pair qualification and automatic shared update delivery remain unfinished.
-An artifact marked `continuity-candidate` is deliberately ineligible for selection.
+The `continuity-candidate` label alone never qualifies a package. Selection also
+requires the complete identity-bound native, cold, rendering, compatibility and
+capture/context-control evidence; partial evidence is rejected before selection.
 
 Requirements: Windows x64, current Python (`py`, 3.13 or newer), and native Git
 with existing noninteractive GitHub credentials. No sign-in window is opened.
@@ -16,8 +18,8 @@ The command can run directly from this checkout:
 ```powershell
 py -B maintenance/todo-install/command.py status
 py -B maintenance/todo-install/command.py prepare --version 0.175.0-alpha.27
-py -B maintenance/todo-install/command.py discover --channel alpha
-py -B maintenance/todo-install/command.py prepare-latest --channel alpha
+py -B maintenance/todo-install/command.py discover --channel stable
+py -B maintenance/todo-install/command.py prepare-latest --channel stable
 ```
 
 `prepare` dispatches the accepted Windows qualification workflow for exactly that
@@ -32,6 +34,10 @@ Actions write permission to dispatch. Requests and status reconcile actual
 workflow outcomes rather than claiming a dispatch is a completed build.
 There is no implicit channel selection,
 schedule, background agent or automatic installation policy.
+The director's production policy is stable releases newer than the accepted
+baseline. The working maintained baseline currently derives from an alpha;
+stable tracking does not authorize downgrading it. An explicitly requested
+isolated newer-upstream rehearsal is separate from production activation.
 
 `discover` reports the newest observed published version in the explicit stream,
 using semantic version order across the available release pages. Drafts are not
@@ -67,10 +73,18 @@ before selection with a separate synthetic home. New selection affects future
 launches; no terminal is restarted. Interrupted operations are inspected with
 `status`; no unconditional power-loss durability is claimed.
 
-When upstream already passes, retain the verified official package bytes and
-metadata; managed provenance lives beside it. Otherwise only the CLI is rebuilt
-with the presentation fix, using matching official helpers/resources. The initial
-authenticated historical baseline remains required for future-version gates.
+Continuity acceptance binds the entire personal feature inventory, native patch
+and recipe, required component groups, all four packaged cold cases, real stock
+capture/context controls, stock/custom served terminal restoration, and actual
+stock frontend delivery through the custom backend. Client and executing helper
+hashes must agree with the package. This produces a package-qualified receipt;
+it does not certify an existing daemon or any already-open terminal connection.
+
+Continuity builds materialize the complete declared native delta and rebuild the
+CLI, execution server and Code Mode host together, retaining verified matching
+official resources. The authenticated historical baseline remains required for
+future-version gates. Upstream equivalence must satisfy the complete accepted
+behavior contract before a personal patch can be retired.
 
 `qualify-pair` is an explicit live diagnostic, separate from candidate isolation.
 It uses the compiled candidate's native client SDK to attach to the existing
@@ -84,6 +98,13 @@ closed. Failure may leave diagnostic evidence; it never updates, pins or restart
 the daemon. It rejects approval requests and only interrupts its own diagnostic
 turn on failure. No claim is made about the backend used by an already-open
 terminal. Server selection can change independently after a check.
+
+For continuity packages this uses the authenticated canonical-capture probe,
+requires the selected backend's complete package to match, and binds its actual
+socket peer image/hash and lifetime. Canonical capture, compatible legacy fanout
+and single rendering must agree. A visibility-only receipt retains its narrower
+scope. Changing a package selection never certifies that an old running daemon
+has started executing the replacement.
 
 Status reports the selected client, full package integrity, launcher resolution,
 environment conflicts, last requested candidate, selected daemon and updater
