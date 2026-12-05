@@ -98,6 +98,11 @@ pub use crate::remote_addr::resolve_remote_endpoint;
 /// module exists so clients can remove a direct `codex-core` dependency
 /// while legacy startup/config paths are migrated to RPCs.
 pub mod legacy_core {
+    /// Read-only decoding, not a store constructor or an alternate backend.
+    /// Callers must verify the local endpoint/home/path before using it.
+    pub mod todo_history {
+        pub use codex_core::todo_history::*;
+    }
     pub mod config {
         pub use codex_core::config::*;
 

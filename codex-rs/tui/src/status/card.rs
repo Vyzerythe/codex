@@ -50,6 +50,13 @@ use crate::wrapping::RtOptions;
 use crate::wrapping::word_wrap_lines;
 use std::sync::RwLock;
 
+#[derive(Clone, Debug)]
+pub(crate) struct StatusTodoInfo {
+    pub(crate) title: &'static str,
+    pub(crate) args: Option<codex_protocol::plan_tool::UpdatePlanArgs>,
+    pub(crate) note: Option<String>,
+}
+
 const CHATGPT_USAGE_URL: &str = "https://chatgpt.com/settings/usage";
 
 #[derive(Debug, Clone)]
@@ -90,6 +97,10 @@ enum StatusLayout {
 }
 
 impl StatusReport {
+    #[expect(clippy::expect_used)]
+    pub(crate) fn set_todo(&self, todo: Option<StatusTodoInfo>) {
+        *self.todo.write().expect("status todo state poisoned") = todo;
+    }
     pub(crate) fn usage_url(&self) -> Option<&'static str> {
         self.show_chatgpt_usage_link.then_some(CHATGPT_USAGE_URL)
     }
@@ -140,6 +151,7 @@ impl StatusReport {
 
 #[derive(Debug)]
 pub(crate) struct StatusReport {
+    todo: RwLock<Option<StatusTodoInfo>>,
     model_id: String,
     model_name: String,
     model_details: Vec<String>,
@@ -364,6 +376,7 @@ impl StatusReport {
         let thread_usage = StatusThreadUsage::default();
 
         Self {
+            todo: RwLock::new(None),
             model_id,
             model_name,
             model_details,
@@ -879,6 +892,48 @@ impl StatusReport {
             && let Some(forked_from) = self.forked_from.as_ref()
         {
             session.push(formatter.row("Forked from", vec![Span::from(forked_from.clone())]));
+        }
+        #[expect(clippy::expect_used)]
+        if let Some(todo) = self
+            .todo
+            .read()
+            .expect("status todo state poisoned")
+            .as_ref()
+        {
+            session.push(ReportRow::spacer());
+            session.push(ReportRow {
+                field: None,
+                lines: vec![Line::from(todo.title.bold())],
+            });
+            if let Some(args) = &todo.args {
+                if let Some(note) = &args.explanation {
+                    session.push(formatter.wrapped_row(
+                        "Todo note",
+                        Line::from(note.clone()),
+                        value_width,
+                    ));
+                }
+                if args.plan.is_empty() {
+                    session.push(formatter.row("Todo", vec!["(no steps provided)".into()]));
+                }
+                for (index, item) in args.plan.iter().enumerate() {
+                    session.push(ReportRow {
+                        field: Some(StatusField {
+                            id: super::format::StatusFieldId::TodoStep(index),
+                            label: format!("Todo step {}", index + 1),
+                            value: format!("{:?}: {}", item.status, item.step),
+                        }),
+                        lines: crate::history_cell::PlanUpdateCell::step_lines(item, width),
+                    });
+                }
+            }
+            if let Some(note) = &todo.note {
+                session.push(formatter.wrapped_row(
+                    "Todo history",
+                    Line::from(note.clone().dim()),
+                    value_width,
+                ));
+            }
         }
 
         // Hide token usage only for ChatGPT subscribers

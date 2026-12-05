@@ -254,23 +254,28 @@ def build(args):
     probes = artifact / "probes"
     probes.mkdir()
     shutil.copyfile(probe, probes / "connected-check.exe")
-    run(["cargo", "build", "--release", "--locked", "-p", "codex-cli", "--bin", "codex", "-j", "2"],
+    run(["cargo", "build", "--release", "--locked", "-p", "codex-cli", "-p", "codex-exec-server",
+         "-p", "codex-code-mode-host", "--bins", "-j", "2"],
         source / "codex-rs", logs / "cli-build.log", env)
-    built = Path(env["CARGO_TARGET_DIR"]) / "release/codex.exe"
+    binaries = {f"bin/{name}.exe": Path(env["CARGO_TARGET_DIR"]) / f"release/{name}.exe"
+                for name in ("codex", "codex-exec-server", "codex-code-mode-host")}
+    built = binaries["bin/codex.exe"]
     official, release_integrity = official_package(version, output)
     metadata = read_json(official / "codex-package.json")
-    if metadata.get("version") != version or metadata.get("entrypoint") != "bin/codex.exe":
+    if (metadata.get("version") != version or metadata.get("entrypoint") != "bin/codex.exe"
+            or metadata.get("execServer", "bin/codex-exec-server.exe") != "bin/codex-exec-server.exe"):
         raise ValueError("official package layout/version differs")
     package = artifact / "package"
     package.mkdir()
     for relative_name in inventory(official):
-        if relative_name in ("bin/codex.exe", "codex-package.json", "todo-visible-build.json"):
+        if relative_name in binaries or relative_name in ("codex-package.json", "todo-visible-build.json"):
             continue
         destination = package / relative_name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(official / relative_name, destination)
     (package / "bin").mkdir(exist_ok=True)
-    shutil.copyfile(built, package / "bin/codex.exe")
+    for name, executable in binaries.items():
+        shutil.copyfile(executable, package / name)
     metadata["version"] = version + "+todo-preserved." + control_commit[:12]
     new_json(package / "codex-package.json", metadata)
     licenses = artifact / "licenses"
@@ -286,6 +291,7 @@ def build(args):
                   "presentation_patch_applied": patch_required,
                   "presentation_patch_sha256": sha256(CONTROL / "presentation.patch"),
                   "native_feature": native_feature, "continuity_components": component_checks,
+                  "runtime_binaries": {name: sha256(path) for name, path in binaries.items()},
                   "gate_inputs": gate_inputs, "official_inputs": release_integrity,
                   "ownership_inputs": ownership, "package_kind": "downstream-patched",
                   "installer_sha256": sha256(source / "scripts/install/install.ps1"),
@@ -299,6 +305,18 @@ def build(args):
     _, loaded_version = run([package / "bin/codex.exe", "--version"], package, logs / "package-version.log", env)
     if version not in loaded_version:
         raise ValueError("packaged CLI reports a different upstream version")
+    from package_reads import qualify_packaged_reads
+    fixtures = logs / "continuity/persisted-fixtures"
+    cold_package = qualify_packaged_reads(package, fixtures, logs / "packaged-cold")
+    try:
+        qualify_packaged_reads(official, fixtures, logs / "stock-backend-control")
+    except ValueError as error:
+        if "does not advertise native todo snapshot version 1" not in str(error):
+            raise
+        stock_backend_control = {"control": "stock-backend", "accepted": True, "reason": str(error)}
+    else:
+        raise ValueError("stock-backend negative control unexpectedly satisfied the downstream capability")
+    new_json(artifact / "packaged-cold.json", cold_package)
     new_json(artifact / "qualification.json", {
         "schema": 1, "kind": "continuity-candidate", "requirement": native_feature["requirement"],
         "render_requirement": target["requirement"],
@@ -307,6 +325,8 @@ def build(args):
         "historical_controls_accepted": True, "controls": controls,
         "ownership_inputs": ownership, "package_kind": "downstream-patched",
         "native_feature": native_feature, "continuity_components": component_checks,
+        "packaged_cold_sha256": sha256(artifact / "packaged-cold.json"),
+        "stock_backend_control": stock_backend_control,
         "provenance_sha256": sha256(artifact / "build-provenance.json"),
         "files": inventory(package), "logs": inventory(logs), "probes": inventory(probes), "licenses": inventory(licenses),
         "connected_pairing_qualified": False, "repository": "Vyzerythe/codex",

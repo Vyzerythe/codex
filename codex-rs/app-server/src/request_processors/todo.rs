@@ -8,6 +8,7 @@ use codex_app_server_protocol::RecordedTodo;
 use codex_app_server_protocol::ThreadTodoReadParams;
 use codex_app_server_protocol::ThreadTodoReadResponse;
 use codex_app_server_protocol::TodoHistoryCoverage;
+use codex_app_server_protocol::TodoHistoryFrontier;
 use codex_app_server_protocol::TodoRecordProvenance;
 use codex_protocol::ThreadId;
 use codex_protocol::todo_snapshot::TODO_SNAPSHOT_VERSION;
@@ -34,35 +35,102 @@ impl ThreadRequestProcessor {
             None => Ok(()),
         };
         let result = match flushed {
-            Ok(()) => codex_thread_store::todo_history::restore_todo(
-                self.thread_store.as_ref(),
-                LoadThreadHistoryParams {
-                    thread_id,
-                    include_archived: true,
-                },
-            )
-            .await
-            .map_err(|error| error.to_string()),
+            Ok(()) => {
+                async {
+                    let history = codex_thread_store::todo_history::read_todo_history(
+                        self.thread_store.as_ref(),
+                        LoadThreadHistoryParams {
+                            thread_id,
+                            include_archived: true,
+                        },
+                    )
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    let state =
+                        codex_thread_store::todo_history::reconstruct_todo_history(&history)
+                            .map_err(|error| error.to_string())?;
+                    let mode = history.items.first().and_then(|item| match item {
+                        codex_history::RolloutItem::SessionMeta(meta) => {
+                            Some(meta.meta.history_mode.into())
+                        }
+                        _ => None,
+                    });
+                    if params.required_frontier.as_ref().is_some_and(|frontier| {
+                        !state
+                            .visible_items
+                            .contains(&(frontier.turn_id.clone(), frontier.item_id.clone()))
+                    }) {
+                        return Err(
+                            "Saved history has not caught up to the observed native item frontier."
+                                .to_owned(),
+                        );
+                    }
+                    if params.required_plan.as_ref().is_some_and(|plan| {
+                        plan.owner_thread_id != params.thread_id
+                            || !(if plan.provenance == TodoRecordProvenance::Recorded {
+                                state.plans.contains_recorded(
+                                    &plan.turn_id,
+                                    &plan.item_id,
+                                    &plan.args,
+                                )
+                            } else {
+                                state.plans.contains_accepted(
+                                    &plan.turn_id,
+                                    &plan.item_id,
+                                    &plan.args,
+                                )
+                            })
+                    }) {
+                        return Err(
+                            "Saved history does not cover the observed accepted todo.".to_owned()
+                        );
+                    }
+                    Ok((
+                        state.latest,
+                        mode,
+                        params.required_frontier.clone(),
+                        params
+                            .required_plan
+                            .as_ref()
+                            .map(|plan| TodoHistoryFrontier {
+                                turn_id: plan.turn_id.clone(),
+                                item_id: plan.item_id.clone(),
+                            }),
+                    ))
+                }
+                .await
+            }
             Err(error) => Err(error),
         };
-        let (latest, coverage, read_error) = match result {
-            Ok(latest) => (
-                latest.map(|todo| RecordedTodo {
-                    owner_thread_id: todo.owner_thread_id.to_string(),
-                    source_thread_id: todo.source_thread_id.map(|id| id.to_string()),
-                    turn_id: todo.turn_id,
-                    item_id: todo.item_id,
-                    args: todo.args,
-                    provenance: match todo.provenance {
-                        TodoProvenance::Recorded => TodoRecordProvenance::Recorded,
-                        TodoProvenance::Reconstructed => TodoRecordProvenance::Reconstructed,
-                    },
-                }),
-                TodoHistoryCoverage::RecordedHistoryUnverified,
-                None,
-            ),
-            Err(error) => (None, TodoHistoryCoverage::Unavailable, Some(error)),
-        };
+        let (latest, coverage, read_error, history_mode, covered_frontier, covered_plan) =
+            match result {
+                Ok((latest, mode, frontier, plan)) => (
+                    latest.map(|todo| RecordedTodo {
+                        owner_thread_id: todo.owner_thread_id.to_string(),
+                        source_thread_id: todo.source_thread_id.map(|id| id.to_string()),
+                        turn_id: todo.turn_id,
+                        item_id: todo.item_id,
+                        args: todo.args,
+                        provenance: match todo.provenance {
+                            TodoProvenance::Recorded => TodoRecordProvenance::Recorded,
+                            TodoProvenance::Reconstructed => TodoRecordProvenance::Reconstructed,
+                        },
+                    }),
+                    TodoHistoryCoverage::RecordedHistoryUnverified,
+                    None,
+                    mode,
+                    frontier,
+                    plan,
+                ),
+                Err(error) => (
+                    None,
+                    TodoHistoryCoverage::Unavailable,
+                    Some(error),
+                    None,
+                    None,
+                    None,
+                ),
+            };
         Ok(Some(
             ThreadTodoReadResponse {
                 thread_id: thread_id.to_string(),
@@ -71,6 +139,9 @@ impl ThreadRequestProcessor {
                 coverage,
                 update_plan_enabled,
                 read_error,
+                history_mode,
+                covered_frontier,
+                covered_plan,
             }
             .into(),
         ))

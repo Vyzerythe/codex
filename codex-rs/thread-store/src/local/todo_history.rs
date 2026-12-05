@@ -6,6 +6,7 @@ use crate::LoadThreadHistoryParams;
 use crate::StoredThreadHistory;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
+use codex_protocol::ThreadId;
 use codex_protocol::protocol::SessionMetaLine;
 use codex_rollout::RolloutItem;
 use std::io;
@@ -21,10 +22,13 @@ pub(crate) async fn read(
 ) -> ThreadStoreResult<StoredThreadHistory> {
     let _writer = store.live_writer_locks.lock(params.thread_id).await;
     let meta = super::read_thread::read_session_meta(store, params.clone()).await?;
+    let owner = meta.source.parent_thread_id().map(|_| params.thread_id);
     let lineage = store
         .resolve_rollout_lineage(params.thread_id, None)
         .await?;
-    let mut items = lineage.read_with_fallback(store, scan).await?;
+    let mut items = lineage
+        .read_with_fallback(store, |lineage| scan(lineage, owner))
+        .await?;
     items.insert(
         0,
         RolloutItem::SessionMeta(Box::new(SessionMetaLine { meta, git: None })),
@@ -37,7 +41,10 @@ pub(crate) async fn read(
     })
 }
 
-async fn scan(lineage: RolloutLineage) -> ThreadStoreResult<Vec<RolloutItem>> {
+async fn scan(
+    lineage: RolloutLineage,
+    owner: Option<ThreadId>,
+) -> ThreadStoreResult<Vec<RolloutItem>> {
     let lineage = lineage.for_history_page().await?.into_owned();
     let (stop, keep_running) = tokio::sync::oneshot::channel::<()>();
     let result = tokio::task::spawn_blocking(move || {
@@ -58,12 +65,13 @@ async fn scan(lineage: RolloutLineage) -> ThreadStoreResult<Vec<RolloutItem>> {
                 }
                 source.rewind()?;
                 let reader = BufReader::new(source.take(end));
-                read_segment(
+                read_owned_segment(
                     reader,
                     segment.start_ordinal(),
                     segment.end_ordinal(),
                     &mut items,
                     || stop.is_closed(),
+                    owner,
                 )
             })();
             if let Err(error) = result {
@@ -83,12 +91,24 @@ async fn scan(lineage: RolloutLineage) -> ThreadStoreResult<Vec<RolloutItem>> {
     })
 }
 
+#[cfg(test)]
 fn read_segment(
+    reader: impl BufRead,
+    start: u64,
+    end: Option<u64>,
+    items: &mut Vec<RolloutItem>,
+    cancelled: impl Fn() -> bool,
+) -> io::Result<()> {
+    read_owned_segment(reader, start, end, items, cancelled, None)
+}
+
+fn read_owned_segment(
     mut reader: impl BufRead,
     mut start: u64,
     end: Option<u64>,
     items: &mut Vec<RolloutItem>,
     cancelled: impl Fn() -> bool,
+    owner: Option<ThreadId>,
 ) -> io::Result<()> {
     let mut text = String::new();
     let mut first = true;
@@ -132,6 +152,11 @@ fn read_segment(
                     "todo history has no source header",
                 ));
             };
+            if owner.is_some_and(|owner| owner != meta.meta.id) {
+                // A referenced parent's immutable prefix is historical context,
+                // not a source of the spawned child's active checklist.
+                return Ok(());
+            }
             next_ordinal = Some(
                 meta.meta
                     .history_base
@@ -298,5 +323,27 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn referenced_parent_segment_cannot_supply_a_spawned_child_current_plan() {
+        let child = ThreadId::from_string("00000000-0000-0000-0000-000000000002").unwrap();
+        let text = source(None);
+        let first = codex_rollout::parse_rollout_line(text.lines().next().unwrap()).unwrap();
+        let RolloutItem::SessionMeta(meta) = first.item else {
+            panic!("source header");
+        };
+        assert_ne!(meta.meta.id, child);
+        let mut items = Vec::new();
+        read_owned_segment(
+            io::Cursor::new(text),
+            1,
+            None,
+            &mut items,
+            || false,
+            Some(child),
+        )
+        .unwrap();
+        assert!(items.is_empty());
     }
 }

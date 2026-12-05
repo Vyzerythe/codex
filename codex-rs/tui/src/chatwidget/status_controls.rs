@@ -272,6 +272,7 @@ impl ChatWidget {
             agents_summary,
             quota_request.is_some(),
         ));
+        report.set_todo(self.todo_status_snapshot());
         self.dismiss_status_view();
         self.active_status = Arc::downgrade(&report);
         if let Some(request_id) = quota_request {

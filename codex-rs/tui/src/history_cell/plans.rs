@@ -241,10 +241,33 @@ pub(crate) struct PlanUpdateCell {
 }
 
 impl PlanUpdateCell {
+    pub(crate) fn with_label(mut self, label: &'static str) -> Self {
+        self.label = label;
+        self
+    }
     pub(crate) fn with_record_identity(mut self, identity: String, label: &'static str) -> Self {
         self.activity_id = identity;
         self.label = label;
         self
+    }
+
+    pub(crate) fn step_lines(item: &PlanItemArg, width: u16) -> Vec<Line<'static>> {
+        visible_lines(Self::render_step(&item.status, &item.step, width))
+    }
+
+    fn render_step(status: &StepStatus, text: &str, width: u16) -> Vec<HyperlinkLine> {
+        let (marker, style) = match status {
+            StepStatus::Completed => ("✔ ", Style::default().crossed_out().dim()),
+            StepStatus::InProgress => ("□ ", Style::default().fg(accent_color()).bold()),
+            StepStatus::Pending => ("□ ", Style::default().dim()),
+        };
+        let options = RtOptions::new(width.saturating_sub(4).max(1) as usize)
+            .initial_indent(marker.into())
+            .subsequent_indent("  ".into());
+        let line = HyperlinkLine::new(Line::from(text.to_owned().set_style(style)));
+        let mut lines = crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(&[line], options);
+        crate::terminal_hyperlinks::retain_initial_prefix(&mut lines, marker);
+        lines
     }
 }
 
@@ -334,23 +357,6 @@ impl HistoryCell for PlanUpdateCell {
             )
         };
 
-        let render_step = |status: &StepStatus, text: &str| -> Vec<HyperlinkLine> {
-            let (box_str, step_style) = match status {
-                StepStatus::Completed => ("✔ ", Style::default().crossed_out().dim()),
-                StepStatus::InProgress => ("□ ", Style::default().fg(accent_color()).bold()),
-                StepStatus::Pending => ("□ ", Style::default().dim()),
-            };
-
-            let opts = RtOptions::new(width.saturating_sub(4).max(1) as usize)
-                .initial_indent(box_str.into())
-                .subsequent_indent("  ".into());
-            let step = HyperlinkLine::new(Line::from(text.to_string().set_style(step_style)));
-            let mut wrapped =
-                crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(&[step], opts);
-            crate::terminal_hyperlinks::retain_initial_prefix(&mut wrapped, box_str);
-            wrapped
-        };
-
         let header = HyperlinkLine::new(vec!["• ".dim(), self.label.bold()].into());
         let mut lines = crate::terminal_hyperlinks::adaptive_wrap_hyperlink_lines(
             &[header],
@@ -373,7 +379,7 @@ impl HistoryCell for PlanUpdateCell {
             )));
         } else {
             for PlanItemArg { step, status } in self.plan.iter() {
-                indented_lines.extend(render_step(status, step));
+                indented_lines.extend(Self::render_step(status, step, width));
             }
         }
         lines.extend(prefix_hyperlink_lines(

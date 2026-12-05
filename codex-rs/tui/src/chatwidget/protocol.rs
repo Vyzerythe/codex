@@ -119,6 +119,14 @@ impl ChatWidget {
                     self.request_redraw();
                 }
             }
+            ServerNotification::ThreadReverted(notification) => {
+                if self
+                    .thread_id()
+                    .is_some_and(|id| id.to_string() == notification.thread_id)
+                {
+                    self.invalidate_todo_history();
+                }
+            }
             ServerNotification::TurnStarted(notification) => {
                 self.awaiting_cloud_turn &= replay_kind.is_some();
                 self.turn_lifecycle.has_turn_history = true;
@@ -433,7 +441,6 @@ impl ChatWidget {
             | ServerNotification::ThreadStarted(_)
             | ServerNotification::ThreadReadStateChanged(_)
             | ServerNotification::ThreadSectionChanged(_)
-            | ServerNotification::ThreadReverted(_)
             | ServerNotification::ThreadQueueChanged(_)
             | ServerNotification::ThreadPredictionUpdated(_)
             | ServerNotification::ThreadArchived(_)
@@ -747,6 +754,15 @@ impl ChatWidget {
         notification: ItemCompletedNotification,
         replay_kind: Option<ReplayKind>,
     ) {
+        if self
+            .thread_id()
+            .is_some_and(|id| id.to_string() != notification.thread_id)
+        {
+            return;
+        }
+        if replay_kind != Some(ReplayKind::ResumeInitialMessages) {
+            self.observe_todo_frontier(&notification.turn_id, &notification.item.payload);
+        }
         self.restore_realtime_transcripts_before_turn(&notification.turn_id);
         if replay_kind.is_none()
             && self.is_realtime_delegated_reasoning_turn(&notification.turn_id)

@@ -1,10 +1,161 @@
 //! Versioned, complete accepted checklist records inside the existing tool-output item.
 //! Recognition establishes a format, never producer authentication or task completion.
 
+use crate::ThreadId;
+use crate::models::FunctionCallOutputBody;
 use crate::plan_tool::PlanItemArg;
 use crate::plan_tool::UpdatePlanArgs;
 use serde::Deserialize;
 use serde::Serialize;
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoProvenance {
+    /// Recognized format; not authentication of the historical writer.
+    Recorded,
+    Reconstructed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoredTodo {
+    pub owner_thread_id: ThreadId,
+    pub source_thread_id: Option<ThreadId>,
+    pub turn_id: String,
+    pub item_id: String,
+    pub args: UpdatePlanArgs,
+    pub provenance: TodoProvenance,
+}
+
+struct OrderedTodo {
+    order: usize,
+    todo: RestoredTodo,
+}
+
+/// Shared identity/order reducer. Callers supply native effective-history order
+/// and restrict ownership/lineage before feeding records; text is never recency.
+pub struct TodoRecordReducer {
+    owner: ThreadId,
+    records: HashMap<(String, String), OrderedTodo>,
+}
+
+impl TodoRecordReducer {
+    pub fn new(owner: ThreadId) -> Self {
+        Self {
+            owner,
+            records: HashMap::new(),
+        }
+    }
+
+    pub fn discard_turn(&mut self, turn: &str) {
+        self.records.retain(|(id, _), _| id != turn);
+    }
+
+    pub fn retain_turns(&mut self, visible: impl Fn(&str) -> bool) {
+        self.records.retain(|(turn, _), _| visible(turn));
+    }
+
+    pub fn observe_recorded(
+        &mut self,
+        source: Option<ThreadId>,
+        turn: &str,
+        id: &str,
+        name: &str,
+        namespace: Option<&str>,
+        output: &FunctionCallOutputBody,
+        order: usize,
+    ) -> Result<bool, String> {
+        let FunctionCallOutputBody::Text(text) = output else {
+            return Ok(false);
+        };
+        let Some(snapshot) =
+            TodoSnapshot::decode(name, namespace, text).map_err(|error| error.to_string())?
+        else {
+            return Ok(false);
+        };
+        self.insert(
+            source,
+            turn,
+            id,
+            snapshot.args,
+            TodoProvenance::Recorded,
+            order,
+        )?;
+        Ok(true)
+    }
+
+    pub fn observe_reconstructed(
+        &mut self,
+        turn: &str,
+        id: &str,
+        args: UpdatePlanArgs,
+        order: usize,
+    ) -> Result<(), String> {
+        TodoSnapshot::new(args.clone()).map_err(|error| error.to_string())?;
+        self.insert(None, turn, id, args, TodoProvenance::Reconstructed, order)
+    }
+
+    fn insert(
+        &mut self,
+        source: Option<ThreadId>,
+        turn: &str,
+        id: &str,
+        args: UpdatePlanArgs,
+        provenance: TodoProvenance,
+        order: usize,
+    ) -> Result<(), String> {
+        let key = (turn.to_owned(), id.to_owned());
+        if let Some(previous) = self.records.get_mut(&key) {
+            if previous.todo.args != args {
+                return Err("completed todo identity changed its result".to_owned());
+            }
+            if provenance == TodoProvenance::Recorded
+                && previous.todo.provenance == TodoProvenance::Reconstructed
+            {
+                previous.todo.provenance = provenance;
+                previous.todo.source_thread_id = source;
+            }
+            // Re-delivery or stronger provenance does not reapply the operation.
+            return Ok(());
+        }
+        self.records.insert(
+            key,
+            OrderedTodo {
+                order,
+                todo: RestoredTodo {
+                    owner_thread_id: self.owner,
+                    source_thread_id: source,
+                    turn_id: turn.to_owned(),
+                    item_id: id.to_owned(),
+                    args,
+                    provenance,
+                },
+            },
+        );
+        Ok(())
+    }
+
+    pub fn contains_recorded(&self, turn: &str, id: &str, args: &UpdatePlanArgs) -> bool {
+        self.records
+            .get(&(turn.to_owned(), id.to_owned()))
+            .is_some_and(|record| {
+                record.todo.provenance == TodoProvenance::Recorded && &record.todo.args == args
+            })
+    }
+
+    pub fn contains_accepted(&self, turn: &str, id: &str, args: &UpdatePlanArgs) -> bool {
+        self.records
+            .get(&(turn.to_owned(), id.to_owned()))
+            .is_some_and(|record| &record.todo.args == args)
+    }
+
+    pub fn latest(&self) -> Option<RestoredTodo> {
+        self.records
+            .values()
+            .max_by_key(|record| record.order)
+            .map(|record| record.todo.clone())
+    }
+}
 
 pub const TODO_TOOL_NAME: &str = "update_plan";
 pub const TODO_SNAPSHOT_TYPE: &str = "codex.todo_snapshot";

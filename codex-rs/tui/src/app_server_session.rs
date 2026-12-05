@@ -19,6 +19,7 @@ mod provider_selection_tests;
 mod read_state;
 mod realtime;
 mod rollout_history;
+pub(crate) mod todo;
 pub(crate) use read_state::unread_revision;
 mod side_chat_history;
 use side_chat_history::side_context_checkpoint;
@@ -690,6 +691,13 @@ impl AppServerSession {
         self.connection_owner
             .as_ref()
             .and_then(AppServerClient::todo_snapshot_version)
+    }
+
+    pub(crate) fn reported_codex_home(&self) -> Option<String> {
+        match self.connection_owner.as_ref()? {
+            AppServerClient::Remote(client) => client.codex_home().map(str::to_owned),
+            AppServerClient::InProcess(_) | AppServerClient::Cloud(_) => None,
+        }
     }
 
     pub(crate) fn new(

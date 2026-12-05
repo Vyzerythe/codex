@@ -1090,6 +1090,10 @@ pub(crate) enum AppEvent {
         generation: Uuid,
         result: Result<codex_app_server_protocol::ThreadTodoReadResponse, String>,
     },
+    RefreshTodoState {
+        thread_id: ThreadId,
+        generation: Uuid,
+    },
 
     /// Result of fetching usage for the selected dashboard task.
     AgentsOverviewUsageLoaded {

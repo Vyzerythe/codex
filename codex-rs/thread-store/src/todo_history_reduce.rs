@@ -2,8 +2,10 @@ use crate::StoredThreadHistory;
 use crate::ThreadStoreError;
 use crate::ThreadStoreResult;
 use codex_app_server_protocol::ThreadHistoryBuilder;
+#[cfg(test)]
 use codex_protocol::ThreadId;
 use codex_protocol::items::TurnItem;
+#[cfg(test)]
 use codex_protocol::models::FunctionCallOutputBody;
 use codex_protocol::models::ResponseItem;
 use codex_protocol::plan_tool::UpdatePlanArgs;
@@ -11,48 +13,35 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::todo_snapshot::MAX_TODO_SNAPSHOT_BYTES;
 use codex_protocol::todo_snapshot::PLAN_UPDATED_MESSAGE;
 use codex_protocol::todo_snapshot::TODO_TOOL_NAME;
-use codex_protocol::todo_snapshot::TodoSnapshot;
+use codex_protocol::todo_snapshot::TodoRecordReducer;
 use codex_rollout::RolloutItem;
-use serde::Deserialize;
-use serde::Serialize;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum TodoProvenance {
-    /// Recognized saved record; its shape does not authenticate its historical writer.
-    Recorded,
-    Reconstructed,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RestoredTodo {
-    pub owner_thread_id: ThreadId,
-    pub source_thread_id: Option<ThreadId>,
-    pub turn_id: String,
-    pub item_id: String,
-    pub args: UpdatePlanArgs,
-    pub provenance: TodoProvenance,
-}
+pub use codex_protocol::todo_snapshot::RestoredTodo;
+pub use codex_protocol::todo_snapshot::TodoProvenance;
 
 type Identity = (String, String);
 
-struct Candidate {
-    order: usize,
-    encoded: String,
-    todo: RestoredTodo,
+pub struct TodoHistoryRead {
+    pub latest: Option<RestoredTodo>,
+    pub visible_items: HashSet<(String, String)>,
+    pub plans: TodoRecordReducer,
 }
 
 /// Input has already been restricted to native visible lineage and child cutoffs.
 pub(super) fn restore(history: &StoredThreadHistory) -> ThreadStoreResult<Option<RestoredTodo>> {
+    Ok(read_state(history)?.latest)
+}
+
+pub(super) fn read_state(history: &StoredThreadHistory) -> ThreadStoreResult<TodoHistoryRead> {
     let mut builder = ThreadHistoryBuilder::new();
-    let mut candidates = HashMap::<Identity, Candidate>::new();
+    let mut candidates = TodoRecordReducer::new(history.thread_id);
     let mut pending = HashMap::<Identity, UpdatePlanArgs>::new();
     for (order, item) in history.items.iter().enumerate() {
         let changes = builder.handle_rollout_item_with_changes(item);
         for removed in changes.removed_turn_ids {
-            candidates.retain(|(turn, _), _| turn != &removed);
+            candidates.discard_turn(&removed);
             pending.retain(|(turn, _), _| turn != &removed);
         }
         match item {
@@ -63,43 +52,20 @@ pub(super) fn restore(history: &StoredThreadHistory) -> ThreadStoreResult<Option
                 let TurnItem::FunctionCallOutput(output) = &event.item else {
                     continue;
                 };
-                let FunctionCallOutputBody::Text(text) = &output.output else {
-                    continue;
-                };
-                let Some(snapshot) =
-                    TodoSnapshot::decode(&output.name, output.namespace.as_deref(), text)
-                        .map_err(|error| invalid(format!("unusable recorded todo: {error}")))?
-                else {
-                    continue;
-                };
-                let key = (event.turn_id.clone(), output.id.clone());
-                let encoded = snapshot
-                    .encode()
-                    .map_err(|error| invalid(error.to_string()))?;
-                if let Some(existing) = candidates.get(&key)
-                    && existing.todo.provenance == TodoProvenance::Recorded
-                {
-                    if existing.encoded != encoded {
-                        return Err(invalid("completed todo item changed its result".to_owned()));
-                    }
-                    continue;
-                }
-                pending.remove(&key);
-                candidates.insert(
-                    key,
-                    Candidate {
+                if candidates
+                    .observe_recorded(
+                        Some(event.thread_id),
+                        &event.turn_id,
+                        &output.id,
+                        &output.name,
+                        output.namespace.as_deref(),
+                        &output.output,
                         order,
-                        encoded,
-                        todo: RestoredTodo {
-                            owner_thread_id: history.thread_id,
-                            source_thread_id: Some(event.thread_id),
-                            turn_id: event.turn_id.clone(),
-                            item_id: output.id.clone(),
-                            args: snapshot.args,
-                            provenance: TodoProvenance::Recorded,
-                        },
-                    },
-                );
+                    )
+                    .map_err(invalid)?
+                {
+                    pending.remove(&(event.turn_id.clone(), output.id.clone()));
+                }
             }
             RolloutItem::ResponseItem(envelope) => {
                 let turn_id = envelope.item.turn_id().or_else(|| builder.active_turn_id());
@@ -116,7 +82,14 @@ pub(super) fn restore(history: &StoredThreadHistory) -> ThreadStoreResult<Option
                     } if name == TODO_TOOL_NAME && arguments.len() <= MAX_TODO_SNAPSHOT_BYTES => {
                         if let Ok(args) = serde_json::from_str::<UpdatePlanArgs>(arguments.as_str())
                         {
-                            pending.insert((turn_id.to_owned(), call_id.clone()), args);
+                            let key = (turn_id.to_owned(), call_id.clone());
+                            if pending.get(&key).is_some_and(|previous| previous != &args) {
+                                return Err(invalid(
+                                    "legacy todo identity has conflicting pending arguments"
+                                        .to_owned(),
+                                ));
+                            }
+                            pending.entry(key).or_insert(args);
                         }
                     }
                     ResponseItem::FunctionCallOutput {
@@ -132,37 +105,12 @@ pub(super) fn restore(history: &StoredThreadHistory) -> ThreadStoreResult<Option
                         };
                         if output.success == Some(false)
                             || output.text_content() != Some(PLAN_UPDATED_MESSAGE)
-                            || candidates.get(&key).is_some_and(|candidate| {
-                                candidate.todo.provenance == TodoProvenance::Recorded
-                            })
                         {
                             continue;
                         }
-                        let snapshot =
-                            TodoSnapshot::new(args).map_err(|error| invalid(error.to_string()))?;
-                        let encoded = snapshot
-                            .encode()
-                            .map_err(|error| invalid(error.to_string()))?;
-                        if candidates.contains_key(&key) {
-                            return Err(invalid(
-                                "ambiguous repeated legacy todo call identity".to_owned(),
-                            ));
-                        }
-                        candidates.insert(
-                            key,
-                            Candidate {
-                                order,
-                                encoded,
-                                todo: RestoredTodo {
-                                    owner_thread_id: history.thread_id,
-                                    source_thread_id: None,
-                                    turn_id: turn_id.to_owned(),
-                                    item_id: call_id.clone(),
-                                    args: snapshot.args,
-                                    provenance: TodoProvenance::Reconstructed,
-                                },
-                            },
-                        );
+                        candidates
+                            .observe_reconstructed(turn_id, call_id, args, order)
+                            .map_err(invalid)?;
                     }
                     _ => {}
                 }
@@ -170,12 +118,22 @@ pub(super) fn restore(history: &StoredThreadHistory) -> ThreadStoreResult<Option
             _ => {}
         }
     }
-    let visible_turns: HashSet<_> = builder.finish().into_iter().map(|turn| turn.id).collect();
-    Ok(candidates
-        .into_values()
-        .filter(|candidate| visible_turns.contains(&candidate.todo.turn_id))
-        .max_by_key(|candidate| candidate.order)
-        .map(|candidate| candidate.todo))
+    let turns = builder.finish();
+    let visible_turns: HashSet<_> = turns.iter().map(|turn| turn.id.as_str()).collect();
+    candidates.retain_turns(|turn| visible_turns.contains(turn));
+    let visible_items = turns
+        .iter()
+        .flat_map(|turn| {
+            turn.items
+                .iter()
+                .map(|item| (turn.id.clone(), item.id().to_owned()))
+        })
+        .collect();
+    Ok(TodoHistoryRead {
+        latest: candidates.latest(),
+        visible_items,
+        plans: candidates,
+    })
 }
 
 fn invalid(message: String) -> ThreadStoreError {
@@ -363,5 +321,38 @@ mod tests {
             restore(&history(thread, items)).unwrap().unwrap().args.plan[0].step,
             "Accepted"
         );
+    }
+
+    #[test]
+    fn rollback_cannot_certify_a_removed_live_frontier() {
+        let thread = ThreadId::default();
+        let state = read_state(&history(
+            thread,
+            vec![
+                start("one"),
+                record(thread, "one", "a", "Accepted"),
+                start("two"),
+                record(thread, "two", "b", "Removed"),
+                RolloutItem::EventMsg(EventMsg::ThreadRolledBack(ThreadRolledBackEvent {
+                    num_turns: 1,
+                })),
+            ],
+        ))
+        .unwrap();
+        assert!(
+            !state
+                .visible_items
+                .contains(&("two".to_owned(), "b".to_owned()))
+        );
+        assert_eq!(state.latest.unwrap().item_id, "a");
+    }
+
+    #[test]
+    fn recorded_identity_cannot_rewrite_conflicting_successful_legacy_evidence() {
+        let thread = ThreadId::default();
+        let mut items = vec![start("one")];
+        items.extend(legacy_pair("a", "Plan updated"));
+        items.push(record(thread, "one", "a", "Conflicting record"));
+        assert!(restore(&history(thread, items)).is_err());
     }
 }

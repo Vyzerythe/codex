@@ -212,6 +212,9 @@ impl ChatWidget {
         self.request_redraw();
 
         let had_pending_steers = !self.input_queue.pending_steers.is_empty();
+        if !from_replay {
+            self.refresh_todo_after_turn();
+        }
         self.refresh_pending_input_preview();
 
         if !from_replay && !self.has_queued_follow_up_messages() && !had_pending_steers {
@@ -602,6 +605,7 @@ impl ChatWidget {
     }
 
     pub(super) fn on_plan_update(&mut self, update: UpdatePlanArgs) {
+        self.observe_legacy_todo(&update);
         self.transcript.saw_plan_update_this_turn = true;
         let total = update.plan.len();
         let completed = update
@@ -614,6 +618,8 @@ impl ChatWidget {
             .count();
         self.transcript.last_plan_progress = (total > 0).then_some((completed, total));
         self.refresh_status_surfaces();
-        self.add_to_history(history_cell::new_plan_update(update));
+        self.add_to_history(
+            history_cell::new_plan_update(update).with_label("Updated Plan · live only"),
+        );
     }
 }

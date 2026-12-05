@@ -2,11 +2,9 @@
 
 use super::App;
 use crate::app_event::AppEvent;
-use codex_app_server_protocol::ClientRequest;
-use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::ThreadTodoReadParams;
+use crate::app_server_session::todo::TodoReadScope;
+use crate::app_server_session::todo::read_recorded_todo;
 use codex_protocol::ThreadId;
-use codex_protocol::todo_snapshot::TODO_SNAPSHOT_VERSION;
 use std::time::Duration;
 
 impl App {
@@ -17,12 +15,6 @@ impl App {
         if !read_history {
             return;
         }
-        if version != Some(TODO_SNAPSHOT_VERSION) {
-            self.chat_widget.todo_history_unavailable(
-                "This backend does not advertise supported durable todos. Recorded plans may be incomplete.".to_owned(),
-            );
-            return;
-        }
         let Some(owner) = owner else {
             return;
         };
@@ -30,14 +22,25 @@ impl App {
             return;
         };
         let backend_generation = self.backend_event_generations.get(&owner).copied();
+        let (frontier, plan) = self.chat_widget.todo_read_frontier();
+        let scope = TodoReadScope {
+            thread_id,
+            version,
+            frontier,
+            plan,
+            local_home: matches!(
+                self.app_server_target,
+                crate::AppServerTarget::LocalDaemon { .. }
+            )
+            .then(|| self.config.codex_home.to_path_buf()),
+            reported_home: self
+                .backend_registry
+                .reported_codex_home(owner)
+                .map(str::to_owned),
+        };
         let tx = self.app_event_tx.clone();
         tokio::spawn(async move {
-            let request = handle.request_typed(ClientRequest::ThreadTodoRead {
-                request_id: RequestId::String(format!("todo-restore-{generation}")),
-                params: ThreadTodoReadParams {
-                    thread_id: thread_id.to_string(),
-                },
-            });
+            let request = Box::pin(read_recorded_todo(handle, scope));
             let result = tokio::time::timeout(Duration::from_secs(65), request)
                 .await
                 .map_err(|_| "Todo history read timed out.".to_owned())

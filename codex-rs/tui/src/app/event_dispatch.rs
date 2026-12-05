@@ -2612,6 +2612,11 @@ impl App {
                     self.chat_widget.finish_todo_restore(generation, result);
                 }
             }
+            AppEvent::RefreshTodoState { thread_id, generation } => {
+                if self.chat_widget.thread_id() == Some(thread_id) && self.chat_widget.todo_read_generation() == generation {
+                    self.start_todo_restore(thread_id, true);
+                }
+            }
             AppEvent::AgentsOverviewUsageLoaded { thread_id, request_id, result } => {
                 self.finish_agents_overview_usage(thread_id, request_id, result);
             }

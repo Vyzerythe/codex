@@ -18,6 +18,7 @@ INPUTS = {
     "native_recipe": "maintenance/todo-continuity/recipe.json",
     "native_materializer": "maintenance/todo-continuity/materialize.py",
     "component_checks": "maintenance/todo-continuity/check_core.py",
+    "packaged_cold_checks": "maintenance/todo-continuity/package_reads.py",
 }
 OWNERSHIP_SOURCES = (
     "codex-rs/install-context/src/lib.rs",

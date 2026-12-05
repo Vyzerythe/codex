@@ -31,13 +31,14 @@ def check_components(source, output, env, run):
     checks = []
     for package, name, expected in [
         ("codex-protocol", "todo_snapshot::tests", 4),
-        ("codex-thread-store", "todo_history", 11),
+        ("codex-thread-store", "todo_history", 14),
         ("codex-core", "todo_snapshot_tests", 2),
         ("codex-core", "todo_producer_tests", 3),
         ("codex-core", "todo_context_tests", 5),
         ("codex-core", "todo_inheritance_tests", 3),
         ("codex-core", "context::world_state::tests::", None),
-        ("codex-tui", "todo_presentation_tests", 7),
+        ("codex-tui", "todo_presentation_tests", 13),
+        ("codex-tui", "todo_native_reader_tests", 2),
     ]:
         code, text = run(
             ["cargo", "test", "--release", "--locked", "-p", package, "--lib",
@@ -48,9 +49,12 @@ def check_components(source, output, env, run):
         if code or not result or int(result[1]) == 0 or (expected is not None and int(result[1]) != expected):
             raise RuntimeError(f"native component checks did not all pass: {package}/{name}")
         checks.append({"package": package, "filter": name, "passed": int(result[1]), "ignored": 0})
+    fixture_root = output / "persisted-fixtures"
+    fixture_root.mkdir()
+    cold_env = {**env, "TODO_CONTINUITY_FIXTURES": str(fixture_root.resolve())}
     code, text = run(["cargo", "test", "--release", "--locked", "-p", "codex-core", "--test", "todo_continuity",
                       "-j", "2", "--", "--test-threads=1"],
-                     source / "codex-rs", output / "cold-lifecycle.log", env, check=False)
+                     source / "codex-rs", output / "cold-lifecycle.log", cold_env, check=False)
     if code or not re.search(r"test result: ok\. 4 passed; 0 failed; 0 ignored;", text):
         raise RuntimeError("persistent cold-lifecycle scenarios did not all execute successfully")
     checks.append({"package": "codex-core", "target": "todo_continuity", "passed": 4, "ignored": 0})

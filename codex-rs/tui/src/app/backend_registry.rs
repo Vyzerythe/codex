@@ -17,6 +17,7 @@ pub(super) struct BackendRegistry {
     cloud_backends: HashSet<BackendId>,
     connections: HashMap<BackendId, AppServerRequestHandle>,
     todo_versions: HashMap<BackendId, u32>,
+    reported_homes: HashMap<BackendId, String>,
 }
 
 impl BackendRegistry {
@@ -59,6 +60,10 @@ impl BackendRegistry {
     }
 
     pub(super) fn connect(&mut self, session: &AppServerSession) {
+        self.reported_homes.remove(&session.backend_id());
+        if let Some(home) = session.reported_codex_home() {
+            self.reported_homes.insert(session.backend_id(), home);
+        }
         self.todo_versions.remove(&session.backend_id());
         if let Some(version) = session.todo_snapshot_version() {
             self.todo_versions.insert(session.backend_id(), version);
@@ -70,10 +75,15 @@ impl BackendRegistry {
     pub(super) fn disconnect(&mut self, owner: BackendId) {
         self.connections.remove(&owner);
         self.todo_versions.remove(&owner);
+        self.reported_homes.remove(&owner);
     }
 
     pub(super) fn todo_snapshot_version(&self, owner: BackendId) -> Option<u32> {
         self.todo_versions.get(&owner).copied()
+    }
+
+    pub(super) fn reported_codex_home(&self, owner: BackendId) -> Option<&str> {
+        self.reported_homes.get(&owner).map(String::as_str)
     }
 
     pub(super) fn connected_backends(&self) -> impl Iterator<Item = BackendId> + '_ {

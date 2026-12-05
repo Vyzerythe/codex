@@ -24,6 +24,7 @@ use core_test_support::responses::start_mock_server;
 use core_test_support::test_codex::TestCodexBuilder;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 const SENTINEL: &str = "TODO_COLD_NATIVE_CONTINUITY_SENTINEL";
@@ -69,7 +70,16 @@ async fn todo_continuity_cold_reopen_restores_native_acceptance(
     nested: bool,
 ) -> Result<()> {
     let server = start_mock_server().await;
-    let initial = builder(mode.clone(), nested).build(&server).await?;
+    let fixture_root = std::env::var_os("TODO_CONTINUITY_FIXTURES").map(PathBuf::from);
+    let home = Arc::new(match &fixture_root {
+        Some(root) => tempfile::TempDir::new_in(root)?,
+        None => tempfile::TempDir::new()?,
+    });
+    let paginated = matches!(mode, ThreadHistoryMode::Paginated);
+    let initial = builder(mode.clone(), nested)
+        .with_home(Arc::clone(&home))
+        .build(&server)
+        .await?;
     let args = serde_json::json!({
         "explanation": "Preserve complete native state",
         "plan": [{"step": SENTINEL, "status": "in_progress"}],
@@ -216,5 +226,28 @@ async fn todo_continuity_cold_reopen_restores_native_acceptance(
             .await?
             .unwrap();
     assert_eq!(reopened, saved);
+    if let Some(root) = fixture_root {
+        // Retain only these synthetic homes for an independent cold process
+        // using the final packaged backend. Never relocate native DB paths.
+        drop(resumed);
+        drop(fresh);
+        drop(initial);
+        let retained = Arc::try_unwrap(home)
+            .map_err(|_| anyhow::anyhow!("synthetic home still has a runtime owner"))?
+            .keep();
+        let case = format!(
+            "{}-{}",
+            if paginated { "paginated" } else { "legacy" },
+            if nested { "nested" } else { "direct" }
+        );
+        let file = std::fs::File::create_new(root.join(format!("{case}.json")))?;
+        serde_json::to_writer_pretty(
+            file,
+            &serde_json::json!({
+                "schema": 1, "case": case, "home": retained, "thread_id": id.to_string(),
+                "args": saved.args, "item_id": saved.item_id, "paginated": paginated,
+            }),
+        )?;
+    }
     Ok(())
 }

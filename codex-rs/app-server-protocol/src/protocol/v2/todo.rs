@@ -11,6 +11,18 @@ use serde::Serialize;
 #[ts(export_to = "v2/")]
 pub struct ThreadTodoReadParams {
     pub thread_id: String,
+    #[serde(default)]
+    pub required_frontier: Option<TodoHistoryFrontier>,
+    #[serde(default)]
+    pub required_plan: Option<RecordedTodo>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct TodoHistoryFrontier {
+    pub turn_id: String,
+    pub item_id: String,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]
@@ -25,6 +37,12 @@ pub struct ThreadTodoReadResponse {
     /// particular turn, collaboration mode or tool router exposes update_plan.
     pub update_plan_enabled: Option<bool>,
     pub read_error: Option<String>,
+    #[serde(default)]
+    pub history_mode: Option<super::ThreadHistoryMode>,
+    #[serde(default)]
+    pub covered_frontier: Option<TodoHistoryFrontier>,
+    #[serde(default)]
+    pub covered_plan: Option<TodoHistoryFrontier>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, TS)]

@@ -582,6 +582,7 @@ impl App {
             self.chat_widget.prepare_automatic_question_recovery(&turns);
             self.chat_widget
                 .replay_idle_recovery(turns, latest.as_deref(), &seen, &corrected);
+            self.start_todo_restore(thread_id, true);
             // ThreadStreamReconnected follows the held events and opens the input gate.
             return Ok(AppRunControl::Continue);
         }

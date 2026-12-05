@@ -4,6 +4,7 @@ use super::*;
 use codex_app_server_protocol::RecordedTodo;
 use codex_app_server_protocol::ThreadTodoReadResponse;
 use codex_app_server_protocol::TodoHistoryCoverage;
+use codex_app_server_protocol::TodoHistoryFrontier;
 use codex_app_server_protocol::TodoRecordProvenance;
 use codex_protocol::todo_snapshot::TODO_SNAPSHOT_VERSION;
 use codex_protocol::todo_snapshot::TodoSnapshot;
@@ -24,6 +25,20 @@ pub(super) struct TodoPresentation {
     live_observed: bool,
     latest: Option<RecordedTodo>,
     unavailable: Option<String>,
+    restored_notice: Option<(String, String)>,
+    frontier: Option<TodoHistoryFrontier>,
+    known_plan: Option<RecordedTodo>,
+    read_frontier: Option<TodoHistoryFrontier>,
+    read_plan: Option<RecordedTodo>,
+    native_seen: HashSet<(String, String)>,
+    read_invalidated: bool,
+    needs_refresh: bool,
+    legacy_live: Option<UpdatePlanArgs>,
+    retry_count: u8,
+    history_mode: Option<codex_app_server_protocol::ThreadHistoryMode>,
+    last_native_item: Option<TodoHistoryFrontier>,
+    has_derived_snapshot: bool,
+    read_ahead_of_live: bool,
 }
 
 impl TodoPresentation {
@@ -35,6 +50,11 @@ impl TodoPresentation {
         self.version = version;
         self.generation = uuid::Uuid::new_v4();
         self.live_observed = false;
+        self.read_invalidated = false;
+        self.needs_refresh = false;
+        self.read_frontier = self.frontier.clone();
+        self.read_plan = self.known_plan.clone();
+        self.read_ahead_of_live = self.has_derived_snapshot;
         self.generation
     }
 
@@ -59,9 +79,24 @@ impl TodoPresentation {
         // A snapshot can render an operation before its first live notification.
         // Rendering dedupe must not discard that first live state transition.
         if live && self.live_seen.insert(key.clone()) {
-            self.latest = Some(todo.clone());
-            self.live_observed = true;
-            self.unavailable = None;
+            self.legacy_live = None;
+            if !self.has_derived_snapshot
+                || !self.read_ahead_of_live
+                || self.latest.as_ref().is_some_and(|current| {
+                    current.turn_id == todo.turn_id && current.item_id == todo.item_id
+                })
+            {
+                self.latest = Some(todo.clone());
+                self.known_plan = Some(todo.clone());
+                self.live_observed = true;
+                self.unavailable = None;
+                self.retry_count = 0;
+                self.read_ahead_of_live = false;
+            } else {
+                // A notification can arrive after a newer saved snapshot.
+                // Render the operation, but prove native order before promotion.
+                self.needs_refresh = true;
+            }
         }
         self.rendered.entry(key).or_insert(todo.args);
         Ok(render)
@@ -81,8 +116,22 @@ impl TodoPresentation {
         if response.snapshot_version != TODO_SNAPSHOT_VERSION {
             return Err("Backend returned an unsupported todo snapshot version.".to_owned());
         }
+        if let Some(mode) = response.history_mode {
+            let newly_paginated = mode == codex_app_server_protocol::ThreadHistoryMode::Paginated
+                && self.history_mode != Some(mode);
+            self.history_mode = Some(mode);
+            if newly_paginated && self.last_native_item != self.frontier {
+                self.frontier = self.last_native_item.clone();
+                self.read_invalidated = true;
+            }
+        }
         // A historical read cannot supersede live acceptance observed since it began.
-        if self.live_observed {
+        if self.live_observed || self.read_invalidated {
+            self.needs_refresh = true;
+            return Ok(None);
+        }
+        if self.legacy_live.is_some() {
+            self.unavailable = Some("The last observed live todo has no saved operation identity; recorded history cannot supersede it.".to_owned());
             return Ok(None);
         }
         if response.coverage == TodoHistoryCoverage::Unavailable {
@@ -91,6 +140,7 @@ impl TodoPresentation {
                     .read_error
                     .unwrap_or_else(|| "Todo history coverage is unavailable.".to_owned()),
             );
+            self.needs_refresh = self.read_frontier.is_some() || self.read_plan.is_some();
             return Ok(None);
         }
         if response
@@ -100,8 +150,38 @@ impl TodoPresentation {
         {
             return Err("Backend todo snapshot has a different owner.".to_owned());
         }
+        let expected_plan = self.read_plan.as_ref().map(|plan| TodoHistoryFrontier {
+            turn_id: plan.turn_id.clone(),
+            item_id: plan.item_id.clone(),
+        });
+        if response.covered_frontier != self.read_frontier || response.covered_plan != expected_plan
+        {
+            self.unavailable =
+                Some("Saved history has not covered the observed live frontier.".to_owned());
+            self.needs_refresh = true;
+            return Ok(None);
+        }
         self.unavailable = None;
+        if let Some(todo) = &response.latest {
+            if self
+                .rendered
+                .get(&(todo.turn_id.clone(), todo.item_id.clone()))
+                .is_some_and(|args| args != &todo.args)
+            {
+                return Err(
+                    "Saved todo identity conflicts with its observed completed result.".to_owned(),
+                );
+            }
+        }
         self.latest = response.latest.clone();
+        self.known_plan = response.latest.clone();
+        self.has_derived_snapshot = true;
+        self.read_ahead_of_live = response.latest.as_ref().is_some_and(|todo| {
+            !self
+                .live_seen
+                .contains(&(todo.turn_id.clone(), todo.item_id.clone()))
+        });
+        self.retry_count = 0;
         Ok(response.latest)
     }
 }
@@ -129,12 +209,30 @@ impl ChatWidget {
                 if !self.transcript.todo.live_observed {
                     self.todo_history_unavailable(error);
                 }
+                if self.transcript.todo.read_frontier.is_some()
+                    || self.transcript.todo.read_plan.is_some()
+                {
+                    self.transcript.todo.needs_refresh = true;
+                    self.request_todo_rederivation();
+                }
                 return;
             }
         };
         self.refresh_todo_progress();
         match restored {
-            Ok(Some(todo)) => self.render_recorded_todo(todo, false, true),
+            Ok(Some(todo)) => {
+                let key = (todo.turn_id, todo.item_id);
+                if !self.transcript.todo.rendered.contains_key(&key)
+                    && self.transcript.todo.restored_notice.as_ref() != Some(&key)
+                {
+                    self.transcript.todo.restored_notice = Some(key);
+                    self.add_info_message(
+                        "Latest recorded todo restored. Open /status → Session to view it."
+                            .to_owned(),
+                        None,
+                    );
+                }
+            }
             Ok(None) => {
                 if let Some(error) = self.transcript.todo.unavailable.clone() {
                     self.todo_history_unavailable(error);
@@ -145,11 +243,113 @@ impl ChatWidget {
                 self.on_warning(error);
             }
         }
+        if self.transcript.todo.needs_refresh {
+            self.request_todo_rederivation();
+        }
     }
 
     pub(crate) fn todo_history_unavailable(&mut self, error: String) {
         self.transcript.todo.unavailable = Some(error.clone());
+        self.refresh_todo_progress();
         self.on_warning(format!("Todo history unavailable: {error}"));
+    }
+
+    pub(super) fn todo_status_snapshot(&self) -> Option<crate::status::StatusTodoInfo> {
+        let state = &self.transcript.todo;
+        if state.latest.is_none() && state.legacy_live.is_none() && state.unavailable.is_none() {
+            return None;
+        }
+        Some(crate::status::StatusTodoInfo {
+            title: if state.legacy_live.is_some() || state.unavailable.is_some() { "Last observed todo" } else if state.live_observed { "Current todo" } else { "Latest recorded todo" },
+            args: state.legacy_live.clone().or_else(|| state.latest.as_ref().map(|todo| todo.args.clone())),
+            note: state.unavailable.clone().or_else(|| (!state.canonical_live())
+                .then(|| "Capture support is unestablished; future live updates may not be saved.".to_owned())).or_else(|| (!state.live_observed)
+                .then(|| "Older updates may be missing from recorded history.".to_owned())),
+        })
+    }
+
+    pub(crate) fn todo_read_frontier(&self) -> (Option<TodoHistoryFrontier>, Option<RecordedTodo>) {
+        (
+            self.transcript.todo.read_frontier.clone(),
+            self.transcript.todo.read_plan.clone(),
+        )
+    }
+
+    pub(super) fn observe_todo_frontier(&mut self, turn: &str, item: &ThreadItemPayload) {
+        let key = (turn.to_owned(), item.id().to_owned());
+        if self.transcript.todo.native_seen.insert(key.clone()) {
+            let frontier = TodoHistoryFrontier {
+                turn_id: key.0,
+                item_id: key.1,
+            };
+            self.transcript.todo.last_native_item = Some(frontier.clone());
+            if self.transcript.todo.history_mode
+                == Some(codex_app_server_protocol::ThreadHistoryMode::Paginated)
+                || matches!(
+                    item,
+                    ThreadItemPayload::FunctionCallOutput { .. }
+                        | ThreadItemPayload::Plan { .. }
+                        | ThreadItemPayload::Sleep(_)
+                        | ThreadItemPayload::SubAgentActivity {
+                            kind: codex_app_server_protocol::SubAgentActivityKind::Completed,
+                            ..
+                        }
+                )
+            {
+                self.transcript.todo.frontier = Some(frontier);
+            }
+            self.transcript.todo.read_invalidated = true;
+        }
+    }
+
+    pub(super) fn observe_legacy_todo(&mut self, update: &UpdatePlanArgs) {
+        self.transcript.todo.legacy_live = Some(update.clone());
+        self.transcript.todo.read_invalidated = true;
+        self.transcript.todo.live_observed = true;
+        self.refresh_todo_progress();
+    }
+
+    pub(super) fn invalidate_todo_history(&mut self) {
+        let owner = self.transcript.todo.owner;
+        let version = self.transcript.todo.version;
+        self.transcript.todo = TodoPresentation {
+            owner,
+            version,
+            generation: uuid::Uuid::new_v4(),
+            ..Default::default()
+        };
+        self.refresh_todo_progress();
+        self.request_todo_rederivation();
+    }
+
+    pub(super) fn request_todo_rederivation(&mut self) {
+        if self.transcript.todo.retry_count >= 3 {
+            return;
+        }
+        self.transcript.todo.retry_count += 1;
+        self.transcript.todo.needs_refresh = false;
+        if let Some(thread_id) = self.thread_id() {
+            let generation = self.transcript.todo.generation;
+            let tx = self.app_event_tx.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                tx.send(AppEvent::RefreshTodoState {
+                    thread_id,
+                    generation,
+                });
+            });
+        }
+    }
+
+    pub(crate) fn todo_read_generation(&self) -> uuid::Uuid {
+        self.transcript.todo.generation
+    }
+
+    pub(super) fn refresh_todo_after_turn(&mut self) {
+        if self.transcript.todo.needs_refresh {
+            self.transcript.todo.retry_count = 0;
+            self.request_todo_rederivation();
+        }
     }
 
     pub(super) fn canonical_todo_live(&self) -> bool {
@@ -235,14 +435,13 @@ impl ChatWidget {
                 provenance: TodoRecordProvenance::Recorded,
             },
             !from_replay,
-            false,
         );
         true
     }
 
-    fn render_recorded_todo(&mut self, todo: RecordedTodo, live: bool, restored: bool) {
+    fn render_recorded_todo(&mut self, todo: RecordedTodo, live: bool) {
         let observed = self.transcript.todo.observe(todo.clone(), live);
-        if observed.is_ok() && (live || restored) {
+        if observed.is_ok() && live {
             self.transcript.saw_plan_update_this_turn |= live;
             self.refresh_todo_progress();
         }
@@ -254,8 +453,6 @@ impl ChatWidget {
                 );
                 let label = if live {
                     "Updated Plan"
-                } else if restored {
-                    "Restored Plan · historical coverage unverified"
                 } else {
                     "Recorded Plan"
                 };
@@ -269,14 +466,21 @@ impl ChatWidget {
                 self.on_warning(error);
             }
         }
+        if self.transcript.todo.needs_refresh {
+            self.request_todo_rederivation();
+        }
     }
 
     fn refresh_todo_progress(&mut self) {
-        self.transcript.last_plan_progress =
-            self.transcript.todo.latest.as_ref().and_then(|todo| {
-                let total = todo.args.plan.len();
-                let completed = todo
-                    .args
+        self.transcript.last_plan_progress = self
+            .transcript
+            .todo
+            .legacy_live
+            .as_ref()
+            .or_else(|| self.transcript.todo.latest.as_ref().map(|todo| &todo.args))
+            .and_then(|args| {
+                let total = args.plan.len();
+                let completed = args
                     .plan
                     .iter()
                     .filter(|item| matches!(item.status, StepStatus::Completed))
@@ -284,5 +488,9 @@ impl ChatWidget {
                 (total > 0).then_some((completed, total))
             });
         self.refresh_status_surfaces();
+        if let Some(report) = self.active_status.upgrade() {
+            report.set_todo(self.todo_status_snapshot());
+            self.request_redraw();
+        }
     }
 }

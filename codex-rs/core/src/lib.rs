@@ -224,6 +224,13 @@ pub use thread_manager::build_startup_models_with_runtime_auth;
 pub use thread_manager::local_agent_graph_store_from_state_db;
 pub use thread_manager::passthrough_image_store;
 pub use thread_store_builder::ThreadStoreBuilder;
+/// Pure native-history helpers for the explicitly verified-local legacy reader.
+pub mod todo_history {
+    pub use codex_thread_store::StoredThreadHistory;
+    pub use codex_thread_store::todo_history::TodoHistoryRead;
+    pub use codex_thread_store::todo_history::reconstruct_todo_history;
+    pub use codex_thread_store::todo_history::scope_todo_history;
+}
 pub use tools::MULTI_AGENT_V2_NAMESPACE_DESCRIPTION;
 pub use tools::handlers::WaitForEnvironmentToolConfig;
 pub use web_search::web_search_action_detail;
