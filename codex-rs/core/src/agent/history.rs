@@ -675,14 +675,15 @@ mod todo_inheritance_tests {
     #[test]
     fn fresh_child_filter_preserves_unrelated_parts_of_a_developer_bundle() {
         let mut item = fragment();
-        let other = ContextualUserFragment::into(DeveloperInstructions::new("Keep this context"));
-        let mut parts = to_annotated_content(&item).unwrap();
-        let other_parts = to_annotated_content(&other).unwrap();
+        let mut other =
+            ContextualUserFragment::into(DeveloperInstructions::new("Keep this context"));
+        let mut parts = to_annotated_content(&mut item).unwrap();
+        let other_parts = to_annotated_content(&mut other).unwrap();
         let expected_kind = other_parts[0].kind().as_str().to_owned();
         parts.extend(other_parts);
         set_annotated_content(&mut item, parts).unwrap();
         assert!(strip_todo_developer_fragment(&mut item));
-        let remaining = to_annotated_content(&item).unwrap();
+        let remaining = to_annotated_content(&mut item).unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].kind().as_str(), expected_kind);
         assert!(

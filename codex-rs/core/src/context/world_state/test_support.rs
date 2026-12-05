@@ -81,7 +81,10 @@ fn render_diff<S: WorldStateSection>(
             PreviousSectionState::Known(&previous_snapshot)
         }
     };
-    ErasedWorldStateSection::render_diff(*after, previous, /*retained*/ None).1
+    ErasedWorldStateSection::render_diff(
+        *after, previous, /*retained*/ None, /*full_context*/ false,
+    )
+    .1
 }
 
 fn render_snapshot<S: WorldStateSection>(section: &S) -> String {
@@ -113,6 +116,7 @@ fn snapshot_value<S: WorldStateSection>(section: &S) -> serde_json::Value {
         section,
         PreviousSectionState::Absent,
         /*retained*/ None,
+        /*full_context*/ false,
     )
     .0
     .expect("world-state section snapshot should serialize to a non-null value")

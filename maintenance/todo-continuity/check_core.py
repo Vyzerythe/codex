@@ -25,6 +25,8 @@ def check_components(source, output, env, run):
     run(["cargo", "check", "--release", "--locked", "-p", "codex-tui", "--lib", "-j", "2"],
         source / "codex-rs", output / "production-typecheck.log", env)
     (output / "production-typecheck.ok").touch(exist_ok=False)
+    run(["cargo", "check", "--release", "--locked", "-p", "codex-core", "--tests", "-j", "2"],
+        source / "codex-rs", output / "core-tests-typecheck.log", env)
     run(["cargo", "check", "--release", "--locked", "-p", "codex-core", "--test", "todo_continuity", "-j", "2"],
         source / "codex-rs", output / "cold-lifecycle-typecheck.log", env)
     run(["cargo", "check", "--release", "--locked", "-p", "codex-tui", "--tests", "-j", "2"],

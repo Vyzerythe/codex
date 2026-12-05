@@ -411,7 +411,7 @@ mod todo_snapshot_tests {
                 validate_injected_response_item(&client_output("update_plan", None, output))
                     .unwrap_err();
             assert!(
-                matches!(error, CodexErr::InvalidRequest(message) if message == "Todo snapshots are reserved for the native update_plan handler.")
+                matches!(error.details(), codex_protocol::error::CodexErrorDetails::InvalidRequest(message) if message == "Todo snapshots are reserved for the native update_plan handler.")
             );
         }
     }
