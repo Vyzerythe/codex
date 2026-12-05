@@ -677,6 +677,9 @@ enum AppServerDaemonSubcommand {
         /// Confirm replacing the daemon package without an interactive prompt.
         #[arg(short = 'y', long, requires = "from_cli")]
         yes: bool,
+        /// Refuse replacement if a managed daemon is running; never restart it.
+        #[arg(long, requires = "from_cli")]
+        no_restart: bool,
     },
 
     /// Enable remote control for future starts and a currently running managed daemon.
@@ -1455,9 +1458,10 @@ async fn dispatch_cli(
                     AppServerDaemonSubcommand::Update {
                         from_cli: true,
                         yes,
+                        no_restart,
                     } => {
                         let result = codex_app_server_daemon::update_from_cli(|request| {
-                            daemon_install::confirm_install(request, yes)
+                            daemon_install::confirm_install(request, yes, no_restart)
                         })
                         .await;
                         daemon_telemetry::record_command(

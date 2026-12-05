@@ -5,7 +5,15 @@ use std::io::IsTerminal;
 use anyhow::Result;
 use codex_app_server_daemon::InstallRequest;
 
-pub(crate) fn confirm_install(request: &InstallRequest, yes: bool) -> Result<bool> {
+pub(crate) fn confirm_install(
+    request: &InstallRequest,
+    yes: bool,
+    no_restart: bool,
+) -> Result<bool> {
+    anyhow::ensure!(
+        !no_restart || !request.restart_required,
+        "the daemon is running; --no-restart refuses replacement without interrupting work"
+    );
     eprintln!("{}", describe_install(request));
     if yes {
         return Ok(true);
