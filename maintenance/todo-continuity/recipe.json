@@ -2,5 +2,5 @@
   "schema": 1,
   "native_base_commit": "c845060d34c2853305b6cc30acd5ecfc67512b44",
   "native_scope": "codex-rs",
-  "requirement": "durable-native-todos-visible-tools-collapsed/v2"
+  "requirement": "personal-codex-preservation/v3"
 }

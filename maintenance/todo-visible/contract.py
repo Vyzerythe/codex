@@ -19,6 +19,13 @@ INPUTS = {
     "native_materializer": "maintenance/todo-continuity/materialize.py",
     "component_checks": "maintenance/todo-continuity/check_core.py",
     "packaged_cold_checks": "maintenance/todo-continuity/package_reads.py",
+    "handoff_parser": "codex-rs/tui/src/history_cell/handoff_envelope.rs",
+    "hook_prompt": "codex-rs/tui/src/history_cell/handoff_feedback.rs",
+    "hook_live": "codex-rs/tui/src/history_cell/hook_cell.rs",
+    "audit_parser": "codex-rs/tui/src/history_cell/hook_instructions.rs",
+    "hook_replay": "codex-rs/tui/src/thread_transcript/other_items.rs",
+    "hook_replay_tests": "codex-rs/tui/src/thread_transcript/other_items_tests.rs",
+    "hook_view_tests": "codex-rs/tui/src/transcript_view/layout_tests.rs",
 }
 OWNERSHIP_SOURCES = (
     "codex-rs/install-context/src/lib.rs",

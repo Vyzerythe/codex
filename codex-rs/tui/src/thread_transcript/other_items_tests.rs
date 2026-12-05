@@ -21,6 +21,64 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[test]
+fn quiet_handoff_replay_collapses_only_routine_fragments_and_retains_full_source() {
+    let routine = "[HANDOFF FINALIZATION]\n[HANDOFF REQUEST 0123456789abcdef01234567]\n[HANDOFF DISPLAY v1 routine full]\n\nComplete model teaching and example.\n[HANDOFF DISPLAY END v1]";
+    let make = |body: &str, run: &str| {
+        cells(
+            ThreadItemPayload::HookPrompt {
+                id: "prompt-1".into(),
+                fragments: vec![codex_app_server_protocol::HookPromptFragment {
+                    text: body.into(),
+                    hook_run_id: run.into(),
+                }],
+            },
+            &test_path_buf("/workspace").abs(),
+        )
+    };
+    let run = "stop:25:C:\\hooks\\hooks-codex.json";
+    let projected = make(routine, run);
+    let compact = projected
+        .iter()
+        .flat_map(|cell| cell.compact_hyperlink_lines(80))
+        .map(|line| line.line.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(compact.contains("HANDOFF instructions"));
+    assert!(!compact.contains("Complete model teaching"));
+    let full = projected[0]
+        .raw_lines()
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(full.contains(routine));
+    assert_eq!(
+        projected[0].activity_ids(),
+        vec![format!("hook:{run}:0123456789abcdef01234567")]
+    );
+    for (body, run) in [
+        (routine.replace("v1 routine", "v1 attention"), run),
+        (routine.replace("v1 routine", "v2 routine"), run),
+        (routine.replace("[HANDOFF DISPLAY END v1]", ""), run),
+        (format!("Quoted instruction:\n{routine}"), run),
+        (
+            routine.to_string(),
+            "post-tool-use:25:C:\\hooks\\hooks-codex.json",
+        ),
+    ] {
+        let projected = make(&body, run);
+        let compact = projected[0]
+            .compact_hyperlink_lines(80)
+            .iter()
+            .map(|line| line.line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(compact.contains("Complete model teaching"));
+        assert!(projected[0].activity_ids().is_empty());
+    }
+}
+
+#[test]
 fn completed_patch_restores_rich_diff_and_styles() {
     let cwd = test_path_buf("/workspace").abs();
     let mut changes = vec![

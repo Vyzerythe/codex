@@ -1,5 +1,6 @@
 //! Real V2 spawn/followup boundaries; stored ownership and actual prompts are checked separately.
 
+use anyhow::Context;
 use anyhow::Result;
 use codex_core::TurnInputRequest;
 use codex_extension_api::ExtensionRegistryBuilder;
@@ -231,7 +232,11 @@ async fn todo_child_ownership_and_closed_runtime_reentry(
         "the actual spawn must create exactly one child"
     );
     let child_id = children[0];
-    let child = fixture.thread_manager.get_thread(child_id).await?;
+    let child = fixture
+        .thread_manager
+        .get_thread(child_id)
+        .await
+        .context("spawned child runtime")?;
     wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
     ThreadIdle::wait(&child).await;
     child.flush_rollout().await?;
@@ -302,6 +307,19 @@ async fn todo_child_ownership_and_closed_runtime_reentry(
     wait_for_event(&child, |event| matches!(event, EventMsg::TurnComplete(_))).await;
     ThreadIdle::wait(&child).await;
     child.shutdown_and_wait().await?;
+    // A closed runtime is still registered until its host unloads it. Follow-up
+    // reloads absent runtimes; leaving this dead entry would submit to a closed
+    // queue instead of exercising saved-history re-entry.
+    let removed = fixture
+        .thread_manager
+        .remove_thread_if_matches(&child_id, &child)
+        .await;
+    assert!(
+        removed
+            .as_ref()
+            .is_some_and(|runtime| Arc::ptr_eq(runtime, &child))
+    );
+    assert!(fixture.thread_manager.get_thread(child_id).await.is_err());
     let own_plan = codex_thread_store::todo_history::restore_todo(
         fixture.thread_store.as_ref(),
         child_params.clone(),
@@ -334,7 +352,11 @@ async fn todo_child_ownership_and_closed_runtime_reentry(
     )
     .await;
     turn(&fixture.codex, "Reopen the saved worker").await?;
-    let reopened = fixture.thread_manager.get_thread(child_id).await?;
+    let reopened = fixture
+        .thread_manager
+        .get_thread(child_id)
+        .await
+        .context("follow-up must reload the unloaded child")?;
     assert!(
         !Arc::ptr_eq(&child, &reopened),
         "the closed runtime must actually be reloaded"

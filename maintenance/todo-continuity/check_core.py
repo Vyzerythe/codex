@@ -72,6 +72,8 @@ def check_components(source, output, env, run):
         ("codex-tui", "todo_presentation_tests", 14),
         ("codex-tui", "todo_native_reader_tests", 3),
         ("codex-tui", "todo_peer_identity_check", 1),
+        ("codex-tui", "quiet_handoff_", 5),
+        ("codex-tui", "history_cell::hook_instructions::tests::quiet_hook_audit_", 2),
     ]:
         code, text = run(
             ["cargo", "test", "--release", "--locked", "-p", package, "--lib",
