@@ -7,6 +7,7 @@ on:
       - feature/todo-preservation
     paths:
       - 'maintenance/todo-visible/**'
+      - 'maintenance/personal-preservation/**'
       - 'codex-rs/tui/src/transcript_view/todo_visibility_tests.rs'
       - 'codex-rs/tui/src/chatwidget/tests/maintained_pair_check.rs'
       - '.github/workflows/todo-visible-windows.yml'
@@ -55,6 +56,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          # Materialize the complete committed delta, including its base commit.
+          fetch-depth: 0
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
         id: python
         with:
@@ -86,6 +89,10 @@ jobs:
       - name: Check maintenance boundaries
         shell: pwsh
         run: |
+          & '${{ steps.python.outputs.python-path }}' -B maintenance/personal-preservation/inventory.py
+          if ($LASTEXITCODE -ne 0) { throw 'Personal feature inventory differs from native source' }
+          & '${{ steps.python.outputs.python-path }}' -B maintenance/personal-preservation/test_inventory.py
+          if ($LASTEXITCODE -ne 0) { throw 'Personal inventory controls failed' }
           & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/test_maintain.py
           if ($LASTEXITCODE -ne 0) { throw 'Package selection checks failed' }
           & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/test_qualification.py

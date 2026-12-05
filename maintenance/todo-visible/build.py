@@ -24,6 +24,7 @@ import contract
 ROOT = Path(__file__).resolve().parents[2]
 CONTROL = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "maintenance/todo-continuity"))
+sys.path.insert(0, str(ROOT / "maintenance/personal-preservation"))
 TARGET = "x86_64-pc-windows-msvc"
 UPSTREAM = "https://github.com/openai/codex.git"
 
@@ -152,6 +153,8 @@ def official_package(version, output):
 
 
 def build(args):
+    from inventory import check as check_personal_inventory
+    personal_inventory = check_personal_inventory(ROOT)
     run_id = int(os.environ["GITHUB_RUN_ID"])
     target = read_json(CONTROL / "target.json")
     version = args.version or target["upstream_version"]
@@ -162,6 +165,8 @@ def build(args):
     output.mkdir(parents=True, exist_ok=False)
     artifact = output / "artifact"
     artifact.mkdir()
+    shutil.copyfile(ROOT / "maintenance/personal-preservation/inventory.json", artifact / "personal-inventory.json")
+    new_json(artifact / "inventory-coverage.json", personal_inventory)
     logs = artifact / "logs"
     logs.mkdir()
     source = output / "source"
@@ -291,6 +296,8 @@ def build(args):
                   "presentation_patch_applied": patch_required,
                   "presentation_patch_sha256": sha256(CONTROL / "presentation.patch"),
                   "native_feature": native_feature, "continuity_components": component_checks,
+                  "personal_inventory": personal_inventory,
+                  "personal_inventory_sha256": sha256(artifact / "personal-inventory.json"),
                   "runtime_binaries": {name: sha256(path) for name, path in binaries.items()},
                   "gate_inputs": gate_inputs, "official_inputs": release_integrity,
                   "ownership_inputs": ownership, "package_kind": "downstream-patched",
@@ -325,6 +332,8 @@ def build(args):
         "historical_controls_accepted": True, "controls": controls,
         "ownership_inputs": ownership, "package_kind": "downstream-patched",
         "native_feature": native_feature, "continuity_components": component_checks,
+        "personal_inventory_sha256": sha256(artifact / "personal-inventory.json"),
+        "inventory_coverage_sha256": sha256(artifact / "inventory-coverage.json"),
         "packaged_cold_sha256": sha256(artifact / "packaged-cold.json"),
         "stock_backend_control": stock_backend_control,
         "provenance_sha256": sha256(artifact / "build-provenance.json"),

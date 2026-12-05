@@ -19,6 +19,7 @@ on:
       - 'codex-rs/core/tests/todo_continuity.rs'
       - 'codex-rs/core/tests/todo_children.rs'
       - 'maintenance/todo-continuity/**'
+      - 'maintenance/personal-preservation/**'
       - '.github/workflows/todo-foundation-windows.yml'
   workflow_dispatch:
 
@@ -50,6 +51,8 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          # Native recipes and inventory compare exact historical baselines.
+          fetch-depth: 0
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
         id: python
         with:

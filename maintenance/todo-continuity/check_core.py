@@ -91,6 +91,9 @@ def check_components(source, output, env, run):
 
 
 def main():
+    sys.path.insert(0, str(ROOT / "maintenance/personal-preservation"))
+    from inventory import check as check_personal_inventory
+    print(check_personal_inventory(ROOT), flush=True)
     from build import run, v8_environment
     output = ROOT / "scratch/todo-continuity-core"
     assets = ROOT / "scratch/todo-continuity-assets"

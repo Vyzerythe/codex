@@ -1,0 +1,243 @@
+{
+  "schema": 1,
+  "requirement": "personal-codex-preservation/v3",
+  "source": {
+    "repository": "Vyzerythe/codex",
+    "branch": "feature/todo-preservation",
+    "upstream_repository": "openai/codex",
+    "upstream_tag": "rust-v0.175.0-alpha.27",
+    "upstream_commit": "03b71bbdd8e8be92d574a8be9499c0a879cf5366",
+    "native_recipe_base": "c845060d34c2853305b6cc30acd5ecfc67512b44"
+  },
+  "ownership": {
+    "native": "This repository; maintenance/todo-install/command.py is the single candidate/install/status controller.",
+    "hook_policy": "Basecamp ledger/handoff_finalization.py and adapters/codex; generated projections and immutable plugin releases remain separately owned.",
+    "configuration": "Director-owned Codex home; preserve in place, bind non-secret digests in qualification; never import credentials into this repository.",
+    "backend": "The executable hosting turn-running core must be qualified separately; a frontend selection never proves an existing daemon changed.",
+    "evidence": "Retained immutable acquisition, package, log, frame and pairing records under the Codex home's packages/standalone; hosted artifacts alone are not durable."
+  },
+  "features": [
+    {
+      "id": "visible-todos",
+      "state": "accepted-on-retained-frontend",
+      "origin_commits": [
+        "0d0f03aac280649ca0c7492009ed06176c81509b"
+      ],
+      "native_paths": [
+        "codex-rs/tui/src/transcript_view/turn_details.rs",
+        "codex-rs/tui/src/transcript_view/todo_visibility_tests.rs"
+      ],
+      "requirements": [
+        "Checklist steps and pending/active/completed status remain visible while ordinary tools collapse.",
+        "Long/narrow plans retain preview and expansion; disabled-collapse and no-plan controls discriminate."
+      ],
+      "gates": [
+        "todo_visibility_"
+      ],
+      "evidence_scope": "Accepted original and quiet frontend; future candidates require exact rendered controls."
+    },
+    {
+      "id": "durable-todo-continuity",
+      "state": "candidate-not-qualified",
+      "origin_commits": [
+        "80841e7c3835ae4f93dfb8058b322cb76a37ea43",
+        "296db2ce4715c81506e80315c204a6a35969c6da",
+        "e9c60c5a7f39aafb1c701dec3b022257cc1b5ad5",
+        "e7a21a31fe5bf7309816d1cfbe128038456b5b08",
+        "a86b8eecd4e793d50b9170aab8c10848e3efa33f",
+        "4fdc2ab567421249146a5f94a8d711545bb7310d"
+      ],
+      "native_paths": [
+        "codex-rs/app-server-client/src/lib.rs",
+        "codex-rs/app-server-protocol/src/protocol/common.rs",
+        "codex-rs/app-server-protocol/src/protocol/v1.rs",
+        "codex-rs/app-server-protocol/src/protocol/v2/mod.rs",
+        "codex-rs/app-server-protocol/src/protocol/v2/todo.rs",
+        "codex-rs/app-server-remote-client/src/remote.rs",
+        "codex-rs/app-server-transport/src/transport/mod.rs",
+        "codex-rs/app-server-transport/src/transport/remote_control/segment_tests.rs",
+        "codex-rs/app-server-transport/src/transport/remote_control/tests.rs",
+        "codex-rs/app-server/src/message_processor.rs",
+        "codex-rs/app-server/src/request_processors/initialize_processor.rs",
+        "codex-rs/app-server/src/request_processors/thread_processor.rs",
+        "codex-rs/app-server/src/request_processors/todo.rs",
+        "codex-rs/app-server/tests/suite/v2/initialize.rs",
+        "codex-rs/core/src/agent/history.rs",
+        "codex-rs/core/src/context/world_state/mod.rs",
+        "codex-rs/core/src/context/world_state/test_support.rs",
+        "codex-rs/core/src/context/world_state/todo.rs",
+        "codex-rs/core/src/lib.rs",
+        "codex-rs/core/src/session/inject.rs",
+        "codex-rs/core/src/session/mod.rs",
+        "codex-rs/core/src/session/todo.rs",
+        "codex-rs/core/src/session/todo_tests.rs",
+        "codex-rs/core/src/session/world_state.rs",
+        "codex-rs/core/src/tools/handlers/plan.rs",
+        "codex-rs/core/tests/todo_children.rs",
+        "codex-rs/core/tests/todo_continuity.rs",
+        "codex-rs/protocol/src/lib.rs",
+        "codex-rs/protocol/src/plan_tool.rs",
+        "codex-rs/protocol/src/todo_snapshot.rs",
+        "codex-rs/thread-store/src/lib.rs",
+        "codex-rs/thread-store/src/local/mod.rs",
+        "codex-rs/thread-store/src/local/todo_history.rs",
+        "codex-rs/thread-store/src/todo_history.rs",
+        "codex-rs/thread-store/src/todo_history_reduce.rs",
+        "codex-rs/tui/src/app.rs",
+        "codex-rs/tui/src/app/backend_registry.rs",
+        "codex-rs/tui/src/app/event_dispatch.rs",
+        "codex-rs/tui/src/app/history_pagination.rs",
+        "codex-rs/tui/src/app/resume_preparation.rs",
+        "codex-rs/tui/src/app/thread_routing.rs",
+        "codex-rs/tui/src/app/todo.rs",
+        "codex-rs/tui/src/app_event.rs",
+        "codex-rs/tui/src/app_server_session.rs",
+        "codex-rs/tui/src/app_server_session/todo.rs",
+        "codex-rs/tui/src/chatwidget.rs",
+        "codex-rs/tui/src/chatwidget/protocol.rs",
+        "codex-rs/tui/src/chatwidget/replay.rs",
+        "codex-rs/tui/src/chatwidget/status_controls.rs",
+        "codex-rs/tui/src/chatwidget/tests.rs",
+        "codex-rs/tui/src/chatwidget/tests/maintained_pair_check.rs",
+        "codex-rs/tui/src/chatwidget/todo.rs",
+        "codex-rs/tui/src/chatwidget/todo_tests.rs",
+        "codex-rs/tui/src/chatwidget/transcript.rs",
+        "codex-rs/tui/src/chatwidget/turn_runtime.rs",
+        "codex-rs/tui/src/history_cell/plans.rs",
+        "codex-rs/tui/src/status/card.rs",
+        "codex-rs/tui/src/status/format.rs",
+        "codex-rs/tui/src/status/mod.rs",
+        "codex-rs/tui/src/thread_transcript.rs",
+        "codex-rs/tui/src/transcript_view.rs",
+        "codex-rs/tui/tests/suite/daemon_compatibility.rs"
+      ],
+      "requirements": [
+        "Successful direct/nested native updates persist once with ordered identity and verified/reconstructed provenance; client-supplied reserved snapshots are rejected.",
+        "Effective complete history, compaction, revert, ordinary forks and spawned children retain ownership; unsupported foreign intervals stay explicit.",
+        "UI and assistant continuity survive reopen/reconnect/window changes without duplicates or stale promotion.",
+        "On reopen outside loaded history, render Latest recorded plan automatically with original chronology.",
+        "Qualify actual mixed stock/custom writers/readers and complete executing client/backend/helper packages with real capture/context negative controls."
+      ],
+      "gates": [
+        "todo_snapshot::tests",
+        "todo_history",
+        "todo_snapshot_tests",
+        "todo_producer_tests",
+        "todo_context_tests",
+        "todo_inheritance_tests",
+        "todo_continuity",
+        "todo_children",
+        "todo_presentation_tests",
+        "todo_native_reader_tests",
+        "packaged-cold",
+        "mixed-version",
+        "capture-negative-control",
+        "context-negative-control"
+      ],
+      "evidence_scope": "Component evidence is distinct from package, mixed-version and connected acceptance; all required qualification remains fail-closed."
+    },
+    {
+      "id": "quiet-handoff-and-audits",
+      "state": "accepted-on-retained-frontend",
+      "origin_commits": [
+        "c2808303dc53a9e96c5ac8dacea6c51bfd92a08f",
+        "52de433668a31c52225e1a1c5669d87340456c97"
+      ],
+      "native_paths": [
+        "codex-rs/tui/src/history_cell/handoff_envelope.rs",
+        "codex-rs/tui/src/history_cell/handoff_feedback.rs",
+        "codex-rs/tui/src/history_cell/hook_cell.rs",
+        "codex-rs/tui/src/history_cell/hook_instructions.rs",
+        "codex-rs/tui/src/history_cell/mod.rs",
+        "codex-rs/tui/src/thread_transcript/other_items.rs",
+        "codex-rs/tui/src/thread_transcript/other_items_tests.rs",
+        "codex-rs/tui/src/transcript_view/layout_tests.rs"
+      ],
+      "requirements": [
+        "Only complete managed routine HANDOFF envelopes collapse in owned fullscreen views; attention/unknown packets remain visible.",
+        "Live and retained audit instructions disclose known instruction sections; unknown sections/header diagnostics remain visible.",
+        "Raw, expanded and model source remain complete; keyboard disclosure works.",
+        "Maintain compatibility with separately owned hook producer finalizer-v1 and HANDOFF DISPLAY v1; preserve ordered audits/finalization and teaching provenance."
+      ],
+      "gates": [
+        "quiet_handoff_",
+        "history_cell::hook_instructions::tests::quiet_hook_audit_",
+        "native-hook-transport"
+      ],
+      "evidence_scope": "Quiet-hooks.1 has independent source/native/user acceptance, not a durable-continuity certificate."
+    },
+    {
+      "id": "authenticated-backend-pairing",
+      "state": "candidate-not-qualified",
+      "origin_commits": [
+        "c02335b50ae9fa410e7506faa01d3917e6fdc5ab"
+      ],
+      "native_paths": [
+        "codex-rs/tui/src/chatwidget/todo_pairing_tests.rs",
+        "codex-rs/uds/src/lib.rs",
+        "codex-rs/uds/src/lib_tests.rs",
+        "codex-rs/uds/src/windows_peer.rs"
+      ],
+      "requirements": [
+        "Bind coverage claims to authenticated local backend process/image/home/hash and exact client configuration.",
+        "Reject elevated/foreign/unknown peers and report absent capability or connection evidence explicitly."
+      ],
+      "gates": [
+        "todo_peer_identity_check",
+        "implicit_peer_validation_rejects_elevated_listener",
+        "connected-pair"
+      ],
+      "evidence_scope": "Selected daemon identity alone does not establish any terminal's current connection."
+    },
+    {
+      "id": "reproducible-build-inputs",
+      "state": "build-support",
+      "origin_commits": [
+        "2ad557f1e31076372068d6b01272177121d87439",
+        "55cc93e2077a0825e64b12e2d3e1d975602c41ca"
+      ],
+      "native_paths": [
+        "codex-rs/Cargo.lock"
+      ],
+      "requirements": [
+        "Normalize only workspace package versions; preserve every external dependency pin.",
+        "Materialize the complete committed native delta from the declared baseline; source conflicts stop qualification."
+      ],
+      "gates": [
+        "test_build_inputs.py",
+        "test_materialize.py"
+      ],
+      "evidence_scope": "A clean patch application or typecheck is not behavioral acceptance."
+    }
+  ],
+  "delivery": {
+    "controller_paths": [
+      "maintenance/todo-visible/",
+      "maintenance/todo-install/",
+      "maintenance/todo-continuity/",
+      "maintenance/personal-preservation/"
+    ],
+    "requirements": [
+      "Immutable out-of-releases packages, exact package/helper/probe/log evidence and retained accepted rollback.",
+      "Shared automatic discovery/preparation/qualification/promotion with correlated requests, locks and interruption/drift recovery.",
+      "No restart of working clients/backend; recheck safe native backend activation under lock.",
+      "Prefer upstream-native behavior only when the complete same behavior gate passes.",
+      "Basecamp install/check and Lighthouse/Reckoning status consume this single controller; no second updater.",
+      "Release stream is a director-owned policy; do not silently choose alpha or stable."
+    ],
+    "state": "unfinished"
+  },
+  "accepted_frontend": {
+    "version": "0.175.0-alpha.27+quiet-hooks.1",
+    "source_commit": "52de433668a31c52225e1a1c5669d87340456c97",
+    "cli_sha256": "eace3d121787b2817a51d653bb847e94c9f7bd538334663e73b440a5cc2ac883",
+    "metadata": "quiet-hooks-build.json",
+    "rollback": "0.175.0-alpha.27+quiet-handoff.1",
+    "scope": [
+      "visible-todos",
+      "quiet-handoff-and-audits"
+    ],
+    "durable_continuity_qualified": false,
+    "evidence_owner": "Basecamp docs/session-ledger/2026-12-05-expand-quiet-hook-display-01a23f6c.md and its predecessor; immutable package metadata and native acceptance receipts"
+  }
+}

@@ -26,6 +26,8 @@ INPUTS = {
     "hook_replay": "codex-rs/tui/src/thread_transcript/other_items.rs",
     "hook_replay_tests": "codex-rs/tui/src/thread_transcript/other_items_tests.rs",
     "hook_view_tests": "codex-rs/tui/src/transcript_view/layout_tests.rs",
+    "personal_inventory": "maintenance/personal-preservation/inventory.json",
+    "inventory_validator": "maintenance/personal-preservation/inventory.py",
 }
 OWNERSHIP_SOURCES = (
     "codex-rs/install-context/src/lib.rs",
