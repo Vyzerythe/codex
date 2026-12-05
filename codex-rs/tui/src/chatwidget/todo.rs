@@ -39,12 +39,34 @@ pub(super) struct TodoPresentation {
     last_native_item: Option<TodoHistoryFrontier>,
     has_derived_snapshot: bool,
     read_ahead_of_live: bool,
+    source_rollout: Option<String>,
 }
 
 impl TodoPresentation {
     fn bind(&mut self, owner: ThreadId, version: Option<u32>) -> uuid::Uuid {
+        self.bind_source(owner, version, None)
+    }
+
+    fn bind_source(
+        &mut self,
+        owner: ThreadId,
+        version: Option<u32>,
+        source: Option<String>,
+    ) -> uuid::Uuid {
+        if self.owner == Some(owner)
+            && source.is_some()
+            && self.source_rollout.is_some()
+            && source != self.source_rollout
+        {
+            // Native revert keeps the thread ID but switches immutable rollout
+            // identity. A frontier in the removed branch is no longer mandatory.
+            *self = Self::default();
+        }
         if self.owner != Some(owner) {
             *self = Self::default();
+        }
+        if source.is_some() {
+            self.source_rollout = source;
         }
         self.owner = Some(owner);
         self.version = version;
@@ -192,7 +214,14 @@ impl ChatWidget {
         thread_id: ThreadId,
         version: Option<u32>,
     ) -> uuid::Uuid {
-        self.transcript.todo.bind(thread_id, version)
+        let source = self
+            .current_rollout_path
+            .as_deref()
+            .and_then(codex_rollout::rollout_id_from_path)
+            .map(|id| id.to_string());
+        let generation = self.transcript.todo.bind_source(thread_id, version, source);
+        self.refresh_todo_progress();
+        generation
     }
 
     pub(crate) fn finish_todo_restore(

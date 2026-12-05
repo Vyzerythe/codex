@@ -150,6 +150,36 @@ fn changed_history_generation_rejects_a_late_pre_rollback_read() {
 }
 
 #[test]
+fn native_rollout_change_rebases_removed_frontiers_but_missing_identity_does_not() {
+    let mut state = TodoPresentation::default();
+    let old = state.bind_source(owner(), Some(1), Some("original-native-rollout".to_owned()));
+    state.observe(record("removed-plan"), true).unwrap();
+    state.bind_source(owner(), Some(1), None);
+    assert!(
+        state.read_plan.is_some(),
+        "absence of a path is not rollback evidence"
+    );
+    state.bind_source(owner(), Some(1), Some("original-native-rollout".to_owned()));
+    assert!(
+        state.read_plan.is_some(),
+        "ordinary reconnect must keep write-lag protection"
+    );
+    let fresh = state.bind_source(owner(), Some(1), Some("native-reverted-rollout".to_owned()));
+    assert!(state.read_plan.is_none());
+    assert!(state.read_frontier.is_none());
+    assert!(
+        state
+            .restore(old, response(Some(record("removed-plan"))))
+            .unwrap()
+            .is_none()
+    );
+    state
+        .restore(fresh, response(Some(record("surviving-plan"))))
+        .unwrap();
+    assert_eq!(state.latest.unwrap().item_id, "surviving-plan");
+}
+
+#[test]
 fn incomplete_or_legacy_live_state_cannot_be_certified_by_an_older_saved_read() {
     let mut state = TodoPresentation::default();
     let generation = state.bind(owner(), None);
