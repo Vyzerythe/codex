@@ -6,12 +6,10 @@
 use super::TranscriptCells;
 use crate::app_server_approval_conversions::file_update_changes_to_display;
 use crate::history_cell;
-use crate::history_cell::PlainHistoryCell;
 use crate::multi_agents;
 use codex_app_server_protocol::PatchApplyStatus;
 use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::WebSearchAction;
-use ratatui::style::Stylize as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -108,20 +106,12 @@ pub(super) fn cells(item: ThreadItemPayload, cwd: &Path) -> TranscriptCells {
                 /*hint*/ None,
             )));
         }
-        // These items do not have richer history-cell presentations yet.
+        // Retain each fragment's identity for compact/full hook presentation.
         ThreadItemPayload::HookPrompt { fragments, .. } => {
-            if !fragments.is_empty() {
-                cells.push(Arc::new(PlainHistoryCell::new(
-                    fragments
-                        .into_iter()
-                        .map(|fragment| {
-                            vec![
-                                "hook prompt: ".dim(),
-                                fragment.text.trim().to_string().into(),
-                            ]
-                            .into()
-                        })
-                        .collect(),
+            for fragment in fragments {
+                cells.push(Arc::new(history_cell::HookPromptCell::new(
+                    fragment.text,
+                    fragment.hook_run_id,
                 )));
             }
         }

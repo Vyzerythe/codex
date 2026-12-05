@@ -6,6 +6,54 @@ use ratatui::text::Line;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
+#[test]
+fn quiet_handoff_view_disclosure_preserves_expanded_and_raw_frames() {
+    use crate::test_support::PathBufExt;
+    use codex_app_server_protocol::{
+        HookEventName, HookExecutionMode, HookHandlerType, HookOutputEntry, HookOutputEntryKind,
+        HookRunStatus, HookRunSummary, HookScope, HookSource,
+    };
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let run = HookRunSummary {
+        id: "stop:25:C:\\hooks\\hooks-codex.json".into(), event_name: HookEventName::Stop,
+        handler_type: HookHandlerType::Command, execution_mode: HookExecutionMode::Sync,
+        scope: HookScope::Turn, source_path: crate::test_support::test_path_buf("/hooks/hooks-codex.json").abs().into(),
+        source: HookSource::User, display_order: 25, status: HookRunStatus::Blocked, status_message: None,
+        started_at: 1, completed_at: Some(2), duration_ms: Some(1),
+        entries: vec![HookOutputEntry {
+            kind: HookOutputEntryKind::Feedback,
+            text: "[HANDOFF FINALIZATION]\n[HANDOFF REQUEST 0123456789abcdef01234567]\n[HANDOFF DISPLAY v1 routine full]\n\nComplete model teaching and example.\n[HANDOFF DISPLAY END v1]".into(),
+        }],
+    };
+    let cells: Vec<Arc<dyn HistoryCell>> =
+        vec![Arc::new(crate::history_cell::new_completed_hook_cell(run))];
+    let mut view = TranscriptView::default();
+    let area = Rect::new(0, 0, 80, 14);
+    let mut buffer = Buffer::empty(area);
+    view.render(area, &mut buffer, &cells);
+    let compact = crate::transcript_view::tests::text(&buffer);
+    assert!(compact.contains("HANDOFF instructions"));
+    assert!(!compact.contains("Complete model teaching"));
+    view.disclosure.focused = Some((EntryKey::cell(&cells[0]), cells[0].activity_ids()));
+    view.handle_disclosure_key(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE), &cells);
+    view.render(area, &mut buffer, &cells);
+    let expanded = crate::transcript_view::tests::text(&buffer);
+    assert!(expanded.contains("Complete model teaching and example."));
+    assert!(expanded.contains("Hide details"));
+    view.set_presentation(false, HistoryRenderMode::Raw);
+    view.render(area, &mut buffer, &cells);
+    let raw = crate::transcript_view::tests::text(&buffer);
+    assert!(raw.contains("Complete model teaching and example."));
+    if let Some(directory) = std::env::var_os("CODEX_QUIET_HANDOFF_CAPTURE_DIR") {
+        let directory = std::path::PathBuf::from(directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        for (name, frame) in [("compact", compact), ("expanded", expanded), ("raw", raw)] {
+            std::fs::write(directory.join(format!("{name}.txt")), frame).unwrap();
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Cell {
     renders: AtomicUsize,
