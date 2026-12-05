@@ -13,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import threading
 import time
@@ -275,26 +274,14 @@ def resume(backend, owner):
         raise ValueError("executor resumed a different native thread")
 
 
-def qualify_terminal_probe(executable, home, probe, expected, output, socket_root, config=None, capture=False):
-    """Use the real terminal against an owned private packaged socket process.
-
-    Only the private process created here is terminated. Persistent writers
-    already passed normal-EOF shutdown; the live capture probe is ephemeral.
-    """
-    output = Path(output)
-    output.mkdir(parents=True, exist_ok=False)
-    expected_path = output / "expected.json"
-    write_json(expected_path, expected)
-    evidence = output / "restoration.json"
+@contextmanager
+def socket_backend(executable, home, output, socket_root, config=None):
+    """Own a private socket process; never operate the user's selected daemon."""
     socket_path = Path(socket_root) / (uuid.uuid4().hex[:12] + ".sock")
     if len(os.fsencode(socket_path)) >= 104:
         raise ValueError("private qualification socket path exceeds the native local-socket limit")
     address = "unix://" + str(socket_path)
     env = private_environment(home)
-    env.update({"TODO_PAIR_HOME": str(home), "TODO_PAIR_SERVER_EXECUTABLE": str(executable),
-                "TODO_PAIR_SERVER_SHA256": digest(executable), "TODO_PAIR_EVIDENCE": str(evidence),
-                "TODO_RESTORE_EXPECTED": str(expected_path), "TODO_RESTORE_SOCKET": address,
-                "TODO_PAIR_SOCKET": address})
     command = [str(executable)]
     for key, value in (config or {}).items():
         command.extend(["-c", key + "=" + json.dumps(value)])
@@ -309,34 +296,99 @@ def qualify_terminal_probe(executable, home, probe, expected, output, socket_roo
                 if process.poll() is not None:
                     raise ValueError("private packaged socket server exited before qualification")
                 try:
-                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-                        connection.connect(str(socket_path))
+                    # Windows Python does not expose AF_UNIX. Observe the
+                    # private native bind path; the actual Rust client below
+                    # still establishes and validates the real connection.
+                    socket_path.lstat()
                     break
-                except OSError:
+                except FileNotFoundError:
                     if time.monotonic() >= deadline:
                         raise TimeoutError("private packaged socket server did not become ready")
                     time.sleep(0.05)
-            selection = "connected_todo_continuity_smoke" if capture else "connected_todo_restoration_smoke"
-            command = [str(probe), selection, "--ignored", "--test-threads=1"]
-            result = subprocess.run(command, cwd=home, env=env, capture_output=True,
-                text=True, encoding="utf-8", timeout=60)
-            with (output / "probe.log").open("x", encoding="utf-8") as log:
-                log.write(result.stdout + result.stderr)
-            if result.returncode or not re.search(r"test result: ok\. 1 passed; 0 failed; 0 ignored;", result.stdout):
-                raise ValueError("normal terminal reader/render qualification failed: " + str(output))
-            report = json.loads(evidence.read_text(encoding="utf-8"))
-            observed_sha = report.get("server_executable_sha256" if capture else "server_sha256")
-            accepted = (report.get("canonical_capture") is True and report.get("plan_rendered") is True
-                        if capture else report.get("item_id") == expected["latest"]["itemId"]
-                        and report.get("restored_rendered") is True)
-            if report.get("server_pid") != process.pid or observed_sha != digest(executable) or not accepted:
-                raise ValueError("terminal restoration evidence differs from the private packaged peer")
-            return {"backend_sha256": digest(executable), "probe_sha256": digest(probe),
-                    "evidence_sha256": digest(evidence), "frame_sha256": digest(evidence.with_suffix(".frame.txt"))}
+            yield address, process
         finally:
             if process.poll() is None:
                 process.terminate()
             process.wait(timeout=10)
+
+
+def qualify_terminal_probe(executable, home, probe, expected, output, socket_root, config=None, capture=False):
+    """Render real native state; persistent writers already closed normally.
+
+    Only the owned socket process is terminated; live capture is ephemeral.
+    """
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=False)
+    expected_path = output / "expected.json"
+    write_json(expected_path, expected)
+    evidence = output / "restoration.json"
+    with socket_backend(executable, home, output, socket_root, config) as (address, process):
+        env = private_environment(home)
+        env.update({"TODO_PAIR_HOME": str(home), "TODO_PAIR_SERVER_EXECUTABLE": str(executable),
+                    "TODO_PAIR_SERVER_SHA256": digest(executable), "TODO_PAIR_EVIDENCE": str(evidence),
+                    "TODO_RESTORE_EXPECTED": str(expected_path), "TODO_RESTORE_SOCKET": address,
+                    "TODO_PAIR_SOCKET": address})
+        selection = "connected_todo_continuity_smoke" if capture else "connected_todo_restoration_smoke"
+        command = [str(probe), selection, "--ignored", "--test-threads=1"]
+        result = subprocess.run(command, cwd=home, env=env, capture_output=True,
+            text=True, encoding="utf-8", timeout=60)
+        with (output / "probe.log").open("x", encoding="utf-8") as log:
+            log.write(result.stdout + result.stderr)
+        if result.returncode or not re.search(r"test result: ok\. 1 passed; 0 failed; 0 ignored;", result.stdout):
+            raise ValueError("normal terminal reader/render qualification failed: " + str(output))
+        report = json.loads(evidence.read_text(encoding="utf-8"))
+        observed_sha = report.get("server_executable_sha256" if capture else "server_sha256")
+        accepted = (report.get("canonical_capture") is True and report.get("plan_rendered") is True
+                    if capture else report.get("item_id") == expected["latest"]["itemId"]
+                    and report.get("restored_rendered") is True)
+        if report.get("server_pid") != process.pid or observed_sha != digest(executable) or not accepted:
+            raise ValueError("terminal restoration evidence differs from the private packaged peer")
+        return {"backend_sha256": digest(executable), "probe_sha256": digest(probe),
+                "evidence_sha256": digest(evidence), "frame_sha256": digest(evidence.with_suffix(".frame.txt"))}
+
+
+def qualify_stock_frontend(frontend, backend, home, provider, config, args, nested, output, socket_root, phase="stock-frontend"):
+    """Actual stock command client against the chosen packaged executor.
+
+    This isolated operation proves compatible event delivery, not durability.
+    """
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=False)
+    identities = {"frontend": digest(frontend), "backend": digest(backend)}
+    provider.arm([[plan_call(args, nested), completed("stock-client-tool")],
+                  [assistant(), completed("stock-client-done")]])
+    server_config = {**config, "sandbox_mode": "read-only"}
+    with socket_backend(backend, home, output, socket_root, server_config) as (address, process):
+        command = [str(frontend), "exec", "--remote", address, "--json", "--color", "never",
+                   "--skip-git-repo-check", "Record the controlled checklist"]
+        result = subprocess.run(command, cwd=home, env=private_environment(home),
+            input="", capture_output=True, text=True, encoding="utf-8", timeout=90)
+        with (output / "client.stdout.jsonl").open("x", encoding="utf-8") as stream:
+            stream.write(result.stdout)
+        with (output / "client.stderr.log").open("x", encoding="utf-8") as stream:
+            stream.write(result.stderr)
+        events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+        if (result.returncode or process.poll() is not None
+                or any(event.get("type") in ("error", "turn.failed") for event in events)
+                or sum(event.get("type") == "turn.completed" for event in events) != 1):
+            raise ValueError("stock frontend did not complete against the packaged executor")
+        owners = [event["thread_id"] for event in events if event.get("type") == "thread.started"]
+        if len(owners) != 1:
+            raise ValueError("stock frontend did not identify its synthetic conversation")
+        uuid.UUID(owners[0])
+        plans = [event["item"] for event in events if event.get("type") == "item.completed"
+                 and event.get("item", {}).get("type") == "todo_list"]
+        expected = [{"text": step["step"], "completed": step["status"] == "completed"} for step in args["plan"]]
+        if len(plans) != 1 or plans[0].get("items") != expected:
+            raise ValueError("stock frontend lost or duplicated the accepted plan's legacy delivery")
+        provider.finish(phase)
+        if digest(frontend) != identities["frontend"] or digest(backend) != identities["backend"]:
+            raise ValueError("stock frontend or custom backend changed during qualification")
+        report = {"schema": 1, "kind": "stock-frontend-compatible", "executables": identities,
+                  "thread_id": owners[0], "backend_pid": process.pid, "nested": nested,
+                  "plan_delivered_once": True, "turn_completed": True, "durability_claimed": False}
+        write_json(output / "compatibility.json", report)
+        return report
 
 
 def qualify_runtime_matrix(package, historical_stock, probe, output, socket_root, current_stock=None):
@@ -382,6 +434,16 @@ def qualify_runtime_matrix(package, historical_stock, probe, output, socket_root
                     raise ValueError("accepted plan was not saved by the packaged executor")
             terminal_reads = {role: qualify_terminal_probe(executable, home, probe, initial_state,
                 directory / (role + "-restore"), socket_root) for role, executable in readers.items()}
+            stock_frontends = {}
+            if case.startswith("legacy"):
+                client_args = {"explanation": "Private stock frontend compatibility", "plan": [
+                    {"step": "PACKAGED_STOCK_CLIENT_" + case, "status": "in_progress"}]}
+                for role, frontend in readers.items():
+                    if role == "custom":
+                        continue
+                    stock_frontends[role] = qualify_stock_frontend(frontend, executables["custom"],
+                        home, provider, configs["custom"], client_args, nested,
+                        directory / (role + "-frontend"), socket_root, phase=role + "-frontend")
             connected_capture = None
             if case == "legacy-direct":
                 diagnostic = {"plan": [{"step": "TODO_CONNECTED_CANONICAL_CAPTURE_SENTINEL", "status": "in_progress"}]}
@@ -423,6 +485,7 @@ def qualify_runtime_matrix(package, historical_stock, probe, output, socket_root
                     raise ValueError("final custom context falsely promoted or lost foreign-writer state")
             rows.append({"case": case, "thread_id": owner, "canonical_retained": True,
                 "terminal_restoration": terminal_reads,
+                "stock_frontends": stock_frontends,
                 "connected_capture": connected_capture,
                 "custom_context_reentry": True, "stock_context_control": {"accepted": True, "observed": stock_view},
                 "stock_capture_control": {"accepted": True, "legacy_operation_completed": True, "canonical_records": 0},

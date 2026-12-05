@@ -335,7 +335,6 @@ def build(args):
         historical, historical_integrity = official_package(target["upstream_version"], historical_output)
     from package_runtime import qualify_runtime_matrix
     socket_root = output / "sockets"
-    socket_root.mkdir()
     runtime_comparison = qualify_runtime_matrix(package, historical, probes / "connected-check.exe",
         logs / "packaged-runtime", socket_root, official)
     runtime_comparison["historical_stock_inputs"] = historical_integrity
