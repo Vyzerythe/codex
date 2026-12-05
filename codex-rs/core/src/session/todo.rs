@@ -137,14 +137,14 @@ impl Session {
             } else if self.services.live_thread.is_none() {
                 Err("Persistent todo history is unavailable in this runtime.".to_owned())
             } else {
-                match self.flush_rollout().await {
-                    Ok(()) => codex_thread_store::todo_history::restore_todo(
+                match Box::pin(self.flush_rollout()).await {
+                    Ok(()) => Box::pin(codex_thread_store::todo_history::restore_todo(
                         self.services.thread_store.as_ref(),
                         LoadThreadHistoryParams {
                             thread_id: self.thread_id,
                             include_archived: true,
                         },
-                    )
+                    ))
                     .await
                     .map_err(|error| error.to_string()),
                     Err(error) => Err(error.to_string()),
