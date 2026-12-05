@@ -19,6 +19,7 @@ use codex_protocol::protocol::Op;
 use codex_protocol::protocol::ThreadHistoryMode;
 use codex_protocol::user_input::UserInput;
 use codex_thread_store::LoadThreadHistoryParams;
+use codex_thread_store::RevertThreadParams;
 use core_test_support::ThreadIdle;
 use core_test_support::responses::ev_assistant_message;
 use core_test_support::responses::ev_completed;
@@ -260,6 +261,7 @@ async fn todo_continuity_cold_reopen_restores_native_acceptance(
             matches!(event, EventMsg::TurnComplete(_))
         })
         .await;
+        ThreadIdle::wait(&resumed.thread).await;
     }
     let requests = observed.requests();
     assert_eq!(requests.len(), 6);
@@ -291,7 +293,6 @@ async fn todo_continuity_cold_reopen_restores_native_acceptance(
         assert!(latest.contains(SENTINEL));
         assert!(latest.contains("latest_recorded_historical_coverage_unverified"));
     }
-    ThreadIdle::wait(&resumed.thread).await;
     resumed.thread.flush_rollout().await?;
     let source = codex_thread_store::todo_history::read_todo_history(
         fresh.thread_store.as_ref(),
@@ -338,10 +339,12 @@ async fn todo_continuity_cold_reopen_restores_native_acceptance(
     .await;
     ThreadIdle::wait(&forked.thread).await;
     forked.thread.shutdown_and_wait().await?;
-    let cleared =
-        codex_thread_store::todo_history::restore_todo(fresh.thread_store.as_ref(), fork_params)
-            .await?
-            .expect("clearing is an explicit accepted snapshot");
+    let cleared = codex_thread_store::todo_history::restore_todo(
+        fresh.thread_store.as_ref(),
+        fork_params.clone(),
+    )
+    .await?
+    .expect("clearing is an explicit accepted snapshot");
     assert!(cleared.args.plan.is_empty());
     assert_eq!(cleared.owner_thread_id, forked.thread_id);
     assert_eq!(cleared.source_thread_id, Some(forked.thread_id));
@@ -354,6 +357,30 @@ async fn todo_continuity_cold_reopen_restores_native_acceptance(
         latest.contains(&forked.thread_id.to_string()),
         "the inherited active view must belong to the fork"
     );
+    if paginated {
+        // Native revert replaces the rollout through the store's lifecycle lock
+        // and immutable-prefix machinery; do not simulate it by editing a log.
+        fresh
+            .thread_store
+            .revert_thread(RevertThreadParams {
+                thread_id: forked.thread_id,
+                before_turn_id: cleared.turn_id.clone(),
+                multi_agent_version: None,
+            })
+            .await?;
+        let reverted = codex_thread_store::todo_history::read_todo_history(
+            fresh.thread_store.as_ref(),
+            fork_params,
+        )
+        .await?;
+        let reverted = codex_thread_store::todo_history::reconstruct_todo_history(&reverted)?;
+        assert_eq!(reverted.latest, Some(inherited));
+        assert!(!reverted.plans.contains_recorded(
+            &cleared.turn_id,
+            &cleared.item_id,
+            &cleared.args
+        ));
+    }
     drop(forked);
     resumed.thread.shutdown_and_wait().await?;
     let reopened =
