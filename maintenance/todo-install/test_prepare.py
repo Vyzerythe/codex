@@ -3,7 +3,9 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
+from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "todo-visible"))
 import maintain as base
@@ -87,6 +89,29 @@ class BuildRequests(unittest.TestCase):
             result = github_artifact.candidate_status(request)
         self.assertEqual(result["run_id"], 1)
         self.assertEqual(result["state"], "workflow passed; package verification pending")
+
+
+class ReadRetries(unittest.TestCase):
+    def test_transient_read_retries_but_ambiguous_dispatch_never_does(self):
+        response = MagicMock()
+        response.status = 200
+        response.read.return_value = "[]"
+        response.__enter__.return_value = response
+        error = urllib.error.HTTPError("https://api.github.com/synthetic", 502, "synthetic gateway", {}, None)
+        opener = MagicMock()
+        opener.open.side_effect = [error, response]
+        with patch.object(github_artifact.urllib.request, "build_opener", return_value=opener), \
+             patch.object(github_artifact.time, "sleep"):
+            self.assertEqual(github_artifact.api("releases", "synthetic"), [])
+        self.assertEqual(opener.open.call_count, 2)
+        opener.open.reset_mock()
+        opener.open.side_effect = error
+        with patch.object(github_artifact.urllib.request, "build_opener", return_value=opener), \
+             patch.object(github_artifact.time, "sleep") as sleep:
+            with self.assertRaisesRegex(ValueError, "HTTP 502"):
+                github_artifact.api("dispatches", "synthetic", method="POST", data={})
+        self.assertEqual(opener.open.call_count, 1)
+        sleep.assert_not_called()
 
 
 if __name__ == "__main__":

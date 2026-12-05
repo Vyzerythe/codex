@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import stat
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,13 +57,18 @@ def api(path, token, repository=REPO, *, method="GET", data=None):
         data=json.dumps(data).encode("utf-8") if data is not None else None, method=method,
         headers={"User-Agent": "todo-visible-maintenance", "Accept": "application/vnd.github+json",
                  "Authorization": "Bearer " + token, "Content-Type": "application/json"})
-    try:
-        with urllib.request.build_opener(SafeRedirect()).open(request, timeout=45) as response:
-            if response.status == 204:
-                return None
-            return json.load(response)
-    except urllib.error.HTTPError as error:
-        raise ValueError(f"GitHub API request failed with HTTP {error.code}") from None
+    for attempt in range(3):
+        try:
+            with urllib.request.build_opener(SafeRedirect()).open(request, timeout=45) as response:
+                if response.status == 204:
+                    return None
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if method == "GET" and error.code in (500, 502, 503, 504) and attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            # Paths here contain repository/ref/run identities, never credentials.
+            raise ValueError(f"GitHub API {repository}/{path} failed with HTTP {error.code}") from None
 
 
 def verify_run(run):

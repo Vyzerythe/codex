@@ -17,6 +17,7 @@ import contract
 import github_artifact
 import pairing
 import prepare
+import discovery
 
 REQUIREMENT = "native-todos-visible-tools-collapsed/v1"
 
@@ -265,6 +266,10 @@ def main():
     preparation = commands.add_parser("prepare", help="request an exact upstream version; never selects it")
     preparation.add_argument("--version", required=True)
     preparation.add_argument("--retry", action="store_true", help="explicitly retry a failed or unresolved build request")
+    discover = commands.add_parser("discover", help="observe the latest release in an explicit stream; never selects it")
+    discover.add_argument("--channel", required=True, choices=discovery.CHANNELS)
+    latest = commands.add_parser("prepare-latest", help="discover and request the explicit stream's latest candidate")
+    latest.add_argument("--channel", required=True, choices=discovery.CHANNELS)
     args = parser.parse_args()
     try:
         if not math.isfinite(args.lock_timeout) or not 0 <= args.lock_timeout <= 60:
@@ -285,6 +290,10 @@ def main():
             result = select_retained(home, args.package, args.expected_current, args.lock_timeout)
         elif args.command == "prepare":
             result = prepare.prepare(home, args.version, args.retry)
+        elif args.command in ("discover", "prepare-latest"):
+            observed = discovery.discover(args.channel)
+            result = observed if args.command == "discover" else {
+                "discovery": observed, "candidate": prepare.prepare(home, observed["upstream_version"])}
         elif args.command == "qualify-pair":
             root = home / "packages/standalone"
             selected = (root / "current").resolve(strict=True)

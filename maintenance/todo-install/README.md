@@ -16,6 +16,8 @@ The command can run directly from this checkout:
 ```powershell
 py -B maintenance/todo-install/command.py status
 py -B maintenance/todo-install/command.py prepare --version 0.175.0-alpha.27
+py -B maintenance/todo-install/command.py discover --channel alpha
+py -B maintenance/todo-install/command.py prepare-latest --channel alpha
 ```
 
 `prepare` dispatches the accepted Windows qualification workflow for exactly that
@@ -30,6 +32,13 @@ Actions write permission to dispatch. Requests and status reconcile actual
 workflow outcomes rather than claiming a dispatch is a completed build.
 There is no implicit channel selection,
 schedule, background agent or automatic installation policy.
+
+`discover` reports the newest observed published version in the explicit stream,
+using semantic version order across the available release pages. Drafts are not
+candidates. Alpha and stable remain separate streams. `prepare-latest` feeds that
+exact observed version into the same correlated build request; it still does not
+select a package. An unavailable/incomplete release listing is an error, not a
+claim that the installation is current.
 
 After the intended fork workflow finishes successfully:
 

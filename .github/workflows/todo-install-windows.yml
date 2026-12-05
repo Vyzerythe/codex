@@ -32,3 +32,5 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Installer checks failed' }
           & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-install/test_prepare.py
           if ($LASTEXITCODE -ne 0) { throw 'Build request checks failed' }
+          & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-install/test_discovery.py
+          if ($LASTEXITCODE -ne 0) { throw 'Release discovery checks failed' }
