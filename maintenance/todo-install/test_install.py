@@ -90,6 +90,17 @@ class Installation(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "metadata"):
             self.verified()
 
+    def test_component_checked_continuity_candidate_is_not_deployable(self):
+        self.record["kind"] = "continuity-candidate"
+        self.record["requirement"] = "durable-native-todos-visible-tools-collapsed/v2"
+        self.manifest.write_text(json.dumps(self.record), encoding="utf-8")
+        self.sha = base.sha256(self.manifest)
+        with patch.object(command, "native_package_check") as native:
+            with self.assertRaisesRegex(ValueError, "metadata"):
+                self.install()
+            native.assert_not_called()
+        self.assertEqual((self.root / "current").resolve(), self.original)
+
     def test_successful_but_unaccepted_controller_is_refused(self):
         self.record["control_commit"] = "b" * 40
         self.manifest.write_text(json.dumps(self.record), encoding="utf-8")

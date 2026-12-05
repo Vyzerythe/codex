@@ -71,6 +71,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Qualification parser checks failed' }
           & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-visible/test_build_inputs.py
           if ($LASTEXITCODE -ne 0) { throw 'Build input checks failed' }
+          & '${{ steps.python.outputs.python-path }}' -B maintenance/todo-continuity/test_materialize.py
+          if ($LASTEXITCODE -ne 0) { throw 'Complete native feature materialization checks failed' }
       - name: Build and qualify requested candidate
         shell: pwsh
         run: |

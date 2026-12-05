@@ -15,6 +15,9 @@ INPUTS = {
     "presentation": "maintenance/todo-visible/presentation.patch",
     "installer_check": "maintenance/todo-visible/check-installer-boundary.ps1",
     "builder": "maintenance/todo-visible/build.py",
+    "native_recipe": "maintenance/todo-continuity/recipe.json",
+    "native_materializer": "maintenance/todo-continuity/materialize.py",
+    "component_checks": "maintenance/todo-continuity/check_core.py",
 }
 OWNERSHIP_SOURCES = (
     "codex-rs/install-context/src/lib.rs",

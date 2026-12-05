@@ -23,6 +23,7 @@ import contract
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTROL = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "maintenance/todo-continuity"))
 TARGET = "x86_64-pc-windows-msvc"
 UPSTREAM = "https://github.com/openai/codex.git"
 
@@ -225,6 +226,12 @@ def build(args):
         if baseline.get("gate_inputs") != gate_inputs or not baseline.get("historical_controls_accepted"):
             raise ValueError("native upstream passes, but this gate has no qualified historical baseline")
         controls.append({"control": "upstream-native", "accepted": True, "scenarios": observed})
+    # Materialize every committed native feature path, not just the presentation
+    # exemption. Component checks run against this generated candidate tree.
+    from materialize import apply_accepted_feature
+    from check_core import check_components
+    native_feature = apply_accepted_feature(source, artifact)
+    component_checks = check_components(source, logs / "continuity", env, run)
     code, positive = gate("patched")
     controls.append(assess(positive, code, expected, "patched"))
     if upstream_commit != target["upstream_commit"]:
@@ -247,70 +254,66 @@ def build(args):
     probes = artifact / "probes"
     probes.mkdir()
     shutil.copyfile(probe, probes / "connected-check.exe")
-    if patch_required:
-        run(["cargo", "build", "--release", "--locked", "-p", "codex-cli", "--bin", "codex", "-j", "2"],
-            source / "codex-rs", logs / "cli-build.log", env)
-        built = Path(env["CARGO_TARGET_DIR"]) / "release/codex.exe"
+    run(["cargo", "build", "--release", "--locked", "-p", "codex-cli", "--bin", "codex", "-j", "2"],
+        source / "codex-rs", logs / "cli-build.log", env)
+    built = Path(env["CARGO_TARGET_DIR"]) / "release/codex.exe"
     official, release_integrity = official_package(version, output)
     metadata = read_json(official / "codex-package.json")
     if metadata.get("version") != version or metadata.get("entrypoint") != "bin/codex.exe":
         raise ValueError("official package layout/version differs")
-    if not patch_required:
-        built = official / "bin/codex.exe"
     package = artifact / "package"
     package.mkdir()
     for relative_name in inventory(official):
-        if patch_required and relative_name in ("bin/codex.exe", "codex-package.json", "todo-visible-build.json"):
+        if relative_name in ("bin/codex.exe", "codex-package.json", "todo-visible-build.json"):
             continue
         destination = package / relative_name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(official / relative_name, destination)
     (package / "bin").mkdir(exist_ok=True)
-    if patch_required:
-        shutil.copyfile(built, package / "bin/codex.exe")
-        metadata["version"] = version + "+todo-visible." + control_commit[:12]
-        new_json(package / "codex-package.json", metadata)
-    elif inventory(package) != inventory(official):
-        raise ValueError("qualified official package bytes changed during staging")
+    shutil.copyfile(built, package / "bin/codex.exe")
+    metadata["version"] = version + "+todo-preserved." + control_commit[:12]
+    new_json(package / "codex-package.json", metadata)
     licenses = artifact / "licenses"
     licenses.mkdir()
     for name in ("LICENSE", "NOTICE"):
         if (source / name).is_file():
             shutil.copyfile(source / name, licenses / name)
-            if patch_required and not (package / name).exists():
+            if not (package / name).exists():
                 shutil.copyfile(source / name, package / name)
-    provenance = {"kind": "downstream-source-build" if patch_required else "verified-official-package", "upstream_tag": "rust-v" + version,
+    provenance = {"kind": "downstream-source-build", "upstream_tag": "rust-v" + version,
                   "upstream_commit": upstream_commit, "control_commit": control_commit,
                   "cli_sha256": sha256(built), "lock": lock, "v8": v8,
                   "presentation_patch_applied": patch_required,
                   "presentation_patch_sha256": sha256(CONTROL / "presentation.patch"),
+                  "native_feature": native_feature, "continuity_components": component_checks,
                   "gate_inputs": gate_inputs, "official_inputs": release_integrity,
-                  "ownership_inputs": ownership, "package_kind": "downstream-patched" if patch_required else "official-cli",
+                  "ownership_inputs": ownership, "package_kind": "downstream-patched",
                   "installer_sha256": sha256(source / "scripts/install/install.ps1"),
                   "toolchain": (source / "codex-rs/rust-toolchain.toml").read_text(),
                   "python": sys.version,
                   "release_profile": {key: env[key] for key in env if key.startswith("CARGO_PROFILE_")},
                   "repository": "Vyzerythe/codex", "run_id": run_id}
     new_json(artifact / "build-provenance.json", provenance)
-    if patch_required:
-        new_json(package / "todo-visible-build.json", provenance)
+    new_json(package / "todo-visible-build.json", provenance)
     # The packaged executable itself must load from its final package layout.
     _, loaded_version = run([package / "bin/codex.exe", "--version"], package, logs / "package-version.log", env)
     if version not in loaded_version:
         raise ValueError("packaged CLI reports a different upstream version")
     new_json(artifact / "qualification.json", {
-        "schema": 1, "kind": "render-qualified", "requirement": target["requirement"],
+        "schema": 1, "kind": "continuity-candidate", "requirement": native_feature["requirement"],
+        "render_requirement": target["requirement"],
         "upstream_version": version, "upstream_commit": upstream_commit,
         "control_commit": control_commit, "gate_inputs": gate_inputs,
         "historical_controls_accepted": True, "controls": controls,
-        "ownership_inputs": ownership, "package_kind": "downstream-patched" if patch_required else "official-cli",
+        "ownership_inputs": ownership, "package_kind": "downstream-patched",
+        "native_feature": native_feature, "continuity_components": component_checks,
         "provenance_sha256": sha256(artifact / "build-provenance.json"),
         "files": inventory(package), "logs": inventory(logs), "probes": inventory(probes), "licenses": inventory(licenses),
         "connected_pairing_qualified": False, "repository": "Vyzerythe/codex",
         "installer_ownership_boundary_qualified": True,
         "run_id": run_id,
     })
-    print("TODO_VISIBLE_QUALIFICATION_COMPLETE " + sha256(artifact / "qualification.json"), flush=True)
+    print("TODO_CONTINUITY_CANDIDATE_COMPLETE " + sha256(artifact / "qualification.json"), flush=True)
 
 
 if __name__ == "__main__":

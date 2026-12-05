@@ -109,3 +109,31 @@ async fn oversized_update_has_no_accepted_record_or_live_fanout() {
     assert!(state.latest.is_none());
     assert!(state.accepted.is_empty());
 }
+
+#[tokio::test]
+async fn actual_step_assembly_includes_the_complete_accepted_todo_section() {
+    let (session, turn, _rx) = make_session_and_context_with_rx().await;
+    session
+        .record_todo_update(
+            &turn,
+            "nested-native-call".to_owned(),
+            plan("From actual assembly"),
+        )
+        .await
+        .unwrap();
+    let step = crate::session::step_context::StepContext::for_test(std::sync::Arc::clone(&turn));
+    let world = session
+        .build_world_state_for_step(&step, true)
+        .await
+        .unwrap();
+    let (snapshot, _) = world.render_full();
+    let saved = snapshot.into_object();
+    assert_eq!(
+        saved[TODO_SECTION_ID]["latest"]["item_id"],
+        "nested-native-call"
+    );
+    assert_eq!(
+        saved[TODO_SECTION_ID]["latest"]["args"]["plan"][0]["step"],
+        "From actual assembly"
+    );
+}

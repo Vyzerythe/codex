@@ -24,7 +24,7 @@ permissions:
 
 concurrency:
   group: todo-continuity-protocol
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   protocol:
