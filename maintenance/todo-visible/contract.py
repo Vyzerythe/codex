@@ -19,6 +19,8 @@ INPUTS = {
     "native_materializer": "maintenance/todo-continuity/materialize.py",
     "component_checks": "maintenance/todo-continuity/check_core.py",
     "packaged_cold_checks": "maintenance/todo-continuity/package_reads.py",
+    "packaged_runtime_checks": "maintenance/todo-continuity/package_runtime.py",
+    "connected_continuity_probe": "codex-rs/tui/src/chatwidget/todo_pairing_tests.rs",
     "handoff_parser": "codex-rs/tui/src/history_cell/handoff_envelope.rs",
     "hook_prompt": "codex-rs/tui/src/history_cell/handoff_feedback.rs",
     "hook_live": "codex-rs/tui/src/history_cell/hook_cell.rs",

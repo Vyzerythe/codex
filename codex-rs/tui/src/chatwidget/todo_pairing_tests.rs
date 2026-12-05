@@ -117,13 +117,196 @@ fn todo_peer_identity_check_uses_the_actual_process_image() -> anyhow::Result<()
 }
 
 #[tokio::test]
+#[ignore = "requires an isolated packaged server and persisted native fixture"]
+async fn connected_todo_restoration_smoke() -> anyhow::Result<()> {
+    use crate::app_server_session::todo::{TodoReadScope, read_recorded_todo};
+    use codex_app_server_client::AppServerRequestHandle;
+    use codex_app_server_protocol::ThreadTodoReadResponse;
+    use tokio::time::{Duration, timeout};
+
+    let evidence = PathBuf::from(std::env::var("TODO_PAIR_EVIDENCE")?);
+    let expected_home = PathBuf::from(std::env::var("TODO_PAIR_HOME")?).canonicalize()?;
+    let expected: ThreadTodoReadResponse = serde_json::from_reader(std::fs::File::open(
+        std::env::var("TODO_RESTORE_EXPECTED")?,
+    )?)?;
+    let expected_plan = expected
+        .latest
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("fixture has no independently accepted plan"))?;
+    let owner = ThreadId::from_string(&expected.thread_id)?;
+    let address = std::env::var("TODO_RESTORE_SOCKET")?;
+    let endpoint = resolve_remote_addr(&address).map_err(anyhow::Error::msg)?;
+    anyhow::ensure!(
+        matches!(&endpoint, RemoteAppServerEndpoint::UnixSocket { .. }),
+        "restoration qualification requires an authenticated local socket"
+    );
+    let client = RemoteAppServerClient::connect_local_daemon(RemoteAppServerConnectArgs {
+        endpoint,
+        required_human_approval: false,
+        client_name: "todo_restoration_smoke".to_owned(),
+        client_version: env!("CARGO_PKG_VERSION").to_owned(),
+        experimental_api: true,
+        mcp_server_openai_form_elicitation: false,
+        opt_out_notification_methods: vec![],
+        channel_capacity: 64,
+    })
+    .await?;
+    let peer = ConnectedPeer::open(
+        client
+            .local_peer_process_id()
+            .ok_or_else(|| anyhow::anyhow!("authenticated peer PID is unavailable"))?,
+    )?;
+    anyhow::ensure!(
+        peer.executable
+            == PathBuf::from(std::env::var("TODO_PAIR_SERVER_EXECUTABLE")?).canonicalize()?
+            && peer.sha256 == std::env::var("TODO_PAIR_SERVER_SHA256")?,
+        "restoration peer differs from the packaged executor under qualification"
+    );
+    let reported_home = client
+        .codex_home()
+        .ok_or_else(|| anyhow::anyhow!("server home unavailable"))?
+        .to_owned();
+    anyhow::ensure!(
+        PathBuf::from(&reported_home).canonicalize()? == expected_home,
+        "restoration server has a different native home"
+    );
+    let version = client.todo_snapshot_version();
+    let bounded: serde_json::Value = timeout(
+        Duration::from_secs(15),
+        client.request_typed(ClientRequest::ThreadItemsList {
+            request_id: RequestId::Integer(30),
+            params: serde_json::from_value(json!({"threadId": expected.thread_id,
+                "limit": 1, "sortDirection": "desc"}))?,
+        }),
+    )
+    .await??;
+    let bounded_text = serde_json::to_string(&bounded)?;
+    anyhow::ensure!(
+        bounded
+            .get("data")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|items| items.len() == 1)
+            && expected_plan
+                .args
+                .plan
+                .iter()
+                .all(|step| !bounded_text.contains(&step.step)),
+        "bounded newest history did not independently exclude the older checklist"
+    );
+    let response = timeout(
+        Duration::from_secs(30),
+        read_recorded_todo(
+            AppServerRequestHandle::Remote(client.request_handle()),
+            TodoReadScope {
+                thread_id: owner,
+                version,
+                frontier: None,
+                plan: None,
+                local_home: Some(expected_home.clone()),
+                reported_home: Some(reported_home),
+            },
+        ),
+    )
+    .await?
+    .map_err(anyhow::Error::msg)?;
+    let restored = response
+        .latest
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("normal terminal reader did not restore a plan"))?;
+    anyhow::ensure!(
+        response.thread_id == expected.thread_id
+            && response.read_error.is_none()
+            && restored.owner_thread_id == expected_plan.owner_thread_id
+            && restored.item_id == expected_plan.item_id
+            && restored.turn_id == expected_plan.turn_id
+            && restored.args == expected_plan.args
+            && restored.provenance == expected_plan.provenance,
+        "normal terminal reader differs from the independently accepted native plan"
+    );
+    let (mut widget, _, mut events, _ops) =
+        crate::chatwidget::tests::make_chatwidget_manual_with_sender().await;
+    widget.thread_id = Some(owner);
+    let generation = widget.begin_todo_restore(owner, version);
+    widget.finish_todo_restore(generation, Ok(response));
+    let status = widget
+        .todo_status_snapshot()
+        .ok_or_else(|| anyhow::anyhow!("restored plan has no terminal status"))?;
+    anyhow::ensure!(
+        status.args.as_ref() == Some(&expected_plan.args),
+        "terminal status lost the restored plan"
+    );
+    if version.is_none() {
+        anyhow::ensure!(
+            status
+                .note
+                .as_deref()
+                .is_some_and(|note| { note.contains("Capture support is unestablished") }),
+            "stock backend was falsely certified as a future capture producer"
+        );
+    }
+    let mut cells: Vec<Arc<dyn HistoryCell>> = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AppEvent::InsertHistoryCell(cell) = event {
+            cells.push(Arc::from(cell));
+        }
+    }
+    anyhow::ensure!(
+        cells
+            .iter()
+            .filter(|cell| cell.as_any().is::<history_cell::PlanUpdateCell>())
+            .count()
+            == 1,
+        "automatic restored view did not render exactly once"
+    );
+    let area = ratatui::layout::Rect::new(0, 0, 100, 40);
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    let mut view = crate::transcript_view::TranscriptView::default();
+    view.sync_turn_details(&cells, true, None);
+    view.render(area, &mut buffer, &cells);
+    let frame = (0..area.height)
+        .map(|y| {
+            (0..area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    anyhow::ensure!(
+        frame.contains("Latest recorded plan")
+            && expected_plan
+                .args
+                .plan
+                .iter()
+                .all(|step| frame.contains(&step.step)),
+        "restored checklist was not visible in the normal collapsed terminal view"
+    );
+    peer.verify()?;
+    client.shutdown().await?;
+    std::fs::File::create_new(evidence.with_extension("frame.txt"))?.write_all(frame.as_bytes())?;
+    serde_json::to_writer_pretty(
+        std::fs::File::create_new(evidence)?,
+        &json!({"schema": 1, "kind": "connected-todo-restoration",
+            "server_home": expected_home, "server_pid": peer.pid,
+            "server_process_created": peer.created.to_string(),
+            "server_executable": peer.executable, "server_sha256": peer.sha256,
+            "todo_snapshot_version": version, "thread_id": expected.thread_id,
+            "item_id": expected_plan.item_id, "normal_reader": true,
+            "restored_rendered": true, "capture_coverage_honest": true,
+            "probe_control_commit": option_env!("STABLE_GIT_COMMIT"),
+            "frame_sha256": format!("{:x}", Sha256::digest(frame.as_bytes()))}),
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires an explicitly requested live connected qualification"]
 async fn connected_todo_continuity_smoke() -> anyhow::Result<()> {
     use tokio::time::{Duration, timeout};
     let evidence = PathBuf::from(std::env::var("TODO_PAIR_EVIDENCE")?);
     let expected_home = PathBuf::from(std::env::var("TODO_PAIR_HOME")?).canonicalize()?;
+    let address = std::env::var("TODO_PAIR_SOCKET").unwrap_or_else(|_| "unix://".to_owned());
     let RemoteAppServerEndpoint::UnixSocket { socket_path } =
-        resolve_remote_addr("unix://").map_err(anyhow::Error::msg)?
+        resolve_remote_addr(&address).map_err(anyhow::Error::msg)?
     else {
         anyhow::bail!("connected qualification requires the local socket");
     };

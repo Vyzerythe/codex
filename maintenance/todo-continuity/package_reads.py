@@ -20,15 +20,32 @@ def digest(path):
     return value.hexdigest()
 
 
+def private_environment(home):
+    home = Path(home).resolve(strict=True)
+    temporary = home / "tmp"
+    if temporary.is_symlink() or temporary.is_junction():
+        raise ValueError("synthetic runtime temporary directory is redirected")
+    temporary.mkdir(exist_ok=True)
+    env = {**os.environ, "CODEX_HOME": str(home), "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "0"}
+    for name in ("TMP", "TEMP", "TMPDIR"):
+        env[name] = str(temporary)
+    for name in ("CODEX_API_KEY", "OPENAI_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_SQLITE_HOME",
+                 "CODEX_EXEC_SERVER_URL", "GH_TOKEN", "GITHUB_TOKEN"):
+        env.pop(name, None)
+    return env
+
+
 class Backend:
-    def __init__(self, executable, home, log):
-        env = {**os.environ, "CODEX_HOME": str(home), "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "0"}
-        for name in ("CODEX_API_KEY", "OPENAI_API_KEY"):
-            env.pop(name, None)
+    def __init__(self, executable, home, log, config=None):
+        env = private_environment(home)
+        command = [str(executable)]
+        for key, value in (config or {}).items():
+            command.extend(["-c", key + "=" + json.dumps(value)])
+        command.extend(["app-server", "--listen", "stdio://"])
         self.stderr = log.open("xb")
         try:
             self.process = subprocess.Popen(
-                [str(executable), "app-server", "--listen", "stdio://"], cwd=home, env=env,
+                command, cwd=home, env=env,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr,
                 text=True, encoding="utf-8", bufsize=1,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
@@ -37,6 +54,8 @@ class Backend:
             self.stderr.close()
             raise
         self.messages = queue.Queue()
+        self.notifications = []
+        self.rejected_requests = []
         self.next_id = 1
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.reader.start()
@@ -54,31 +73,57 @@ class Backend:
         self.process.stdin.write(json.dumps(message) + "\n")
         self.process.stdin.flush()
 
+    def receive(self, deadline, operation):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"packaged backend timed out: {operation}")
+        try:
+            message = self.messages.get(timeout=remaining)
+        except queue.Empty as error:
+            raise TimeoutError(f"packaged backend timed out: {operation}") from error
+        if message is None:
+            raise RuntimeError(f"packaged backend ended during {operation}")
+        if isinstance(message, Exception):
+            raise RuntimeError("packaged backend emitted invalid protocol output") from message
+        if not isinstance(message, dict):
+            raise ValueError("packaged backend emitted a non-object protocol message")
+        if "method" in message:
+            if "id" in message:
+                self.rejected_requests.append(message["method"])
+                self.send({"id": message["id"], "error": {"code": -32000, "message": "synthetic qualification rejects interactive requests"}})
+            else:
+                self.notifications.append(message)
+        return message
+
     def request(self, method, params):
         request_id = self.next_id
         self.next_id += 1
         self.send({"id": request_id, "method": method, "params": params})
         deadline = time.monotonic() + 65
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"packaged backend timed out: {method}")
-            try:
-                message = self.messages.get(timeout=remaining)
-            except queue.Empty as error:
-                raise TimeoutError(f"packaged backend timed out: {method}") from error
-            if message is None:
-                raise RuntimeError(f"packaged backend ended during {method}")
-            if isinstance(message, Exception):
-                raise RuntimeError("packaged backend emitted invalid protocol output") from message
-            if "method" in message and "id" in message:
-                self.send({"id": message["id"], "error": {"code": -32000, "message": "read-only qualification rejects interactive requests"}})
-            elif message.get("id") == request_id:
+            message = self.receive(deadline, method)
+            if "method" in message:
+                continue
+            if message.get("id") == request_id:
                 if "error" in message:
                     raise RuntimeError(f"{method} failed: {message['error']}")
                 if not isinstance(message.get("result"), dict):
                     raise ValueError(f"{method} returned no structured result")
                 return message["result"]
+            raise ValueError("packaged backend returned an unexpected response identity")
+
+    def wait_notification(self, predicate, after=0, timeout=65):
+        deadline = time.monotonic() + timeout
+        cursor = after
+        while True:
+            while cursor < len(self.notifications):
+                message = self.notifications[cursor]
+                cursor += 1
+                if predicate(message):
+                    return message
+            message = self.receive(deadline, "notification")
+            if "method" not in message:
+                raise ValueError("unexpected response while waiting for a native notification")
 
     def close(self, successful):
         try:
