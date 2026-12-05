@@ -191,7 +191,7 @@ impl TodoPresentation {
             self.needs_refresh = true;
             return Ok(None);
         }
-        self.unavailable = None;
+        self.unavailable = response.read_error;
         if let Some(todo) = &response.latest {
             if self
                 .rendered
@@ -258,16 +258,34 @@ impl ChatWidget {
         self.refresh_todo_progress();
         match restored {
             Ok(Some(todo)) => {
-                let key = (todo.turn_id, todo.item_id);
+                let key = (todo.turn_id.clone(), todo.item_id.clone());
                 if !self.transcript.todo.rendered.contains_key(&key)
                     && self.transcript.todo.restored_notice.as_ref() != Some(&key)
                 {
                     self.transcript.todo.restored_notice = Some(key);
-                    self.add_info_message(
-                        "Latest recorded todo restored. Open /status → Session to view it."
-                            .to_owned(),
-                        None,
+                    // A derived view is not delivery of the original operation.
+                    // Keep its identity separate and leave `rendered` untouched so
+                    // paging the source turn still inserts its chronological row.
+                    let identity = format!(
+                        "todo-restored-view:{}:{}:{}",
+                        todo.owner_thread_id, todo.turn_id, todo.item_id
                     );
+                    let note = self.todo_status_snapshot().and_then(|status| status.note);
+                    let mut args = todo.args;
+                    if let Some(note) = note {
+                        args.explanation = Some(match args.explanation {
+                            Some(explanation) => format!("{explanation}\n{note}"),
+                            None => note,
+                        });
+                    }
+                    self.add_to_history(history_cell::new_plan_update(args).with_record_identity(
+                        identity,
+                        if self.transcript.todo.unavailable.is_some() {
+                            "Latest readable plan"
+                        } else {
+                            "Latest recorded plan"
+                        },
+                    ));
                 }
             }
             Ok(None) => {
@@ -319,7 +337,12 @@ impl ChatWidget {
             notes.push("Older updates may be missing from recorded history.".to_owned());
         }
         Some(crate::status::StatusTodoInfo {
-            title: if state.legacy_live.is_some() || state.unavailable.is_some() {
+            title: if state.latest.is_some()
+                && state.unavailable.is_some()
+                && state.legacy_live.is_none()
+            {
+                "Latest readable plan"
+            } else if state.legacy_live.is_some() || state.unavailable.is_some() {
                 "Last observed todo"
             } else if state.live_observed {
                 "Current todo"

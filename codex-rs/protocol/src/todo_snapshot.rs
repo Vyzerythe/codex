@@ -37,6 +37,7 @@ struct OrderedTodo {
 pub struct TodoRecordReducer {
     owner: ThreadId,
     records: HashMap<(String, String), OrderedTodo>,
+    unusable: HashMap<(String, String), (usize, bool)>,
 }
 
 impl TodoRecordReducer {
@@ -44,15 +45,29 @@ impl TodoRecordReducer {
         Self {
             owner,
             records: HashMap::new(),
+            unusable: HashMap::new(),
         }
     }
 
     pub fn discard_turn(&mut self, turn: &str) {
         self.records.retain(|(id, _), _| id != turn);
+        self.unusable.retain(|(id, _), _| id != turn);
     }
 
     pub fn retain_turns(&mut self, visible: impl Fn(&str) -> bool) {
         self.records.retain(|(turn, _), _| visible(turn));
+        self.unusable.retain(|(turn, _), _| visible(turn));
+    }
+
+    pub fn discard_reconstruction(&mut self, turn: &str, id: &str) {
+        let key = (turn.to_owned(), id.to_owned());
+        if self
+            .records
+            .get(&key)
+            .is_some_and(|record| record.todo.provenance == TodoProvenance::Reconstructed)
+        {
+            self.records.remove(&key);
+        }
     }
 
     pub fn observe_recorded(
@@ -68,10 +83,13 @@ impl TodoRecordReducer {
         let FunctionCallOutputBody::Text(text) = output else {
             return Ok(false);
         };
-        let Some(snapshot) =
-            TodoSnapshot::decode(name, namespace, text).map_err(|error| error.to_string())?
-        else {
-            return Ok(false);
+        let snapshot = match TodoSnapshot::decode(name, namespace, text) {
+            Ok(None) => return Ok(false),
+            Ok(Some(snapshot)) => snapshot,
+            Err(_) => {
+                self.mark_unusable(turn, id, order, false);
+                return Ok(true);
+            }
         };
         self.insert(
             source,
@@ -105,9 +123,13 @@ impl TodoRecordReducer {
         order: usize,
     ) -> Result<(), String> {
         let key = (turn.to_owned(), id.to_owned());
+        if self.unusable.contains_key(&key) {
+            return Ok(());
+        }
         if let Some(previous) = self.records.get_mut(&key) {
             if previous.todo.args != args {
-                return Err("completed todo identity changed its result".to_owned());
+                self.mark_unusable(turn, id, order, true);
+                return Ok(());
             }
             if provenance == TodoProvenance::Recorded
                 && previous.todo.provenance == TodoProvenance::Reconstructed
@@ -133,6 +155,44 @@ impl TodoRecordReducer {
             },
         );
         Ok(())
+    }
+
+    fn mark_unusable(&mut self, turn: &str, id: &str, order: usize, conflict: bool) {
+        let key = (turn.to_owned(), id.to_owned());
+        let order = self
+            .records
+            .remove(&key)
+            .map_or(order, |previous| previous.order.min(order));
+        self.unusable
+            .entry(key)
+            .and_modify(|marker| {
+                marker.0 = marker.0.min(order);
+                marker.1 |= conflict;
+            })
+            .or_insert((order, conflict));
+    }
+
+    pub fn is_unusable(&self, turn: &str, id: &str) -> bool {
+        self.unusable
+            .contains_key(&(turn.to_owned(), id.to_owned()))
+    }
+
+    /// Complete snapshots supersede earlier unreadable operations, but a
+    /// quarantined identity can never prove an observed live result was saved.
+    pub fn read_warning(&self) -> Option<String> {
+        let latest = self.records.values().map(|record| record.order).max();
+        let marker = self.unusable.values().max_by_key(|(order, _)| *order)?;
+        if latest.is_some_and(|order| order > marker.0) {
+            return None;
+        }
+        Some(
+            if marker.1 {
+                "Latest readable plan; a newer todo identity has conflicting results."
+            } else {
+                "Latest readable plan; a newer todo record could not be read."
+            }
+            .to_owned(),
+        )
     }
 
     pub fn contains_recorded(&self, turn: &str, id: &str, args: &UpdatePlanArgs) -> bool {

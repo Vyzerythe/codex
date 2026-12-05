@@ -231,6 +231,12 @@ fn unknown_backend_and_unavailable_history_never_become_verified_empty_state() {
     assert!(state.unavailable.is_some());
     state.version = Some(2);
     assert!(!state.canonical_live());
+    let mut readable = response(Some(record("last-readable")));
+    readable.read_error = Some("A newer record could not be read.".to_owned());
+    state.restore(generation, readable).unwrap();
+    assert_eq!(state.latest.as_ref().unwrap().item_id, "last-readable");
+    assert!(state.unavailable.as_ref().unwrap().contains("newer"));
+    assert!(!state.live_observed);
 }
 
 #[test]
@@ -297,15 +303,39 @@ async fn restored_current_detail_does_not_replace_or_duplicate_the_chronological
     let generation = widget.begin_todo_restore(owner(), Some(1));
     widget.finish_todo_restore(generation, Ok(response(Some(saved.clone()))));
     let mut count = 0;
+    let mut restored_identity = None;
     while let Ok(event) = events.try_recv() {
         if let AppEvent::InsertHistoryCell(cell) = event {
-            count += usize::from(cell.as_any().is::<history_cell::PlanUpdateCell>());
+            if cell.as_any().is::<history_cell::PlanUpdateCell>() {
+                count += 1;
+                restored_identity = Some(cell.activity_ids());
+                for width in [12, 80] {
+                    let text = cell
+                        .display_lines(width)
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(words.contains("Latest recorded plan"));
+                    assert!(words.contains("Same text"));
+                }
+            }
         }
     }
     assert_eq!(
-        count, 0,
-        "a derived current view is not a new history record"
+        count, 1,
+        "the restored checklist must be visible automatically"
     );
+    widget.finish_todo_restore(generation, Ok(response(Some(saved.clone()))));
+    while let Ok(event) = events.try_recv() {
+        if let AppEvent::InsertHistoryCell(cell) = event {
+            assert!(
+                !cell.as_any().is::<history_cell::PlanUpdateCell>(),
+                "repeated reads must not insert another derived view"
+            );
+        }
+    }
     widget.show_status(None);
     let report = widget.active_status.upgrade().unwrap();
     assert!(
@@ -333,11 +363,14 @@ async fn restored_current_detail_does_not_replace_or_duplicate_the_chronological
     }
     while let Ok(event) = events.try_recv() {
         if let AppEvent::InsertHistoryCell(cell) = event {
-            count += usize::from(cell.as_any().is::<history_cell::PlanUpdateCell>());
+            if cell.as_any().is::<history_cell::PlanUpdateCell>() {
+                count += 1;
+                assert_ne!(Some(cell.activity_ids()), restored_identity);
+            }
         }
     }
     assert_eq!(
-        count, 1,
+        count, 2,
         "the actual source row must render once in replay order"
     );
 }

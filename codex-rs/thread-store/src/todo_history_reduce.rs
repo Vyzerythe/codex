@@ -25,24 +25,31 @@ type Identity = (String, String);
 
 pub struct TodoHistoryRead {
     pub latest: Option<RestoredTodo>,
+    pub read_warning: Option<String>,
     pub visible_items: HashSet<(String, String)>,
     pub plans: TodoRecordReducer,
 }
 
 /// Input has already been restricted to native visible lineage and child cutoffs.
 pub(super) fn restore(history: &StoredThreadHistory) -> ThreadStoreResult<Option<RestoredTodo>> {
-    Ok(read_state(history)?.latest)
+    let state = read_state(history)?;
+    if let Some(warning) = state.read_warning {
+        return Err(invalid(warning));
+    }
+    Ok(state.latest)
 }
 
 pub(super) fn read_state(history: &StoredThreadHistory) -> ThreadStoreResult<TodoHistoryRead> {
     let mut builder = ThreadHistoryBuilder::new();
     let mut candidates = TodoRecordReducer::new(history.thread_id);
     let mut pending = HashMap::<Identity, UpdatePlanArgs>::new();
+    let mut conflicting_pending = HashSet::<Identity>::new();
     for (order, item) in history.items.iter().enumerate() {
         let changes = builder.handle_rollout_item_with_changes(item);
         for removed in changes.removed_turn_ids {
             candidates.discard_turn(&removed);
             pending.retain(|(turn, _), _| turn != &removed);
+            conflicting_pending.retain(|(turn, _)| turn != &removed);
         }
         match item {
             RolloutItem::EventMsg {
@@ -83,11 +90,14 @@ pub(super) fn read_state(history: &StoredThreadHistory) -> ThreadStoreResult<Tod
                         if let Ok(args) = serde_json::from_str::<UpdatePlanArgs>(arguments.as_str())
                         {
                             let key = (turn_id.to_owned(), call_id.clone());
+                            if conflicting_pending.contains(&key) {
+                                continue;
+                            }
                             if pending.get(&key).is_some_and(|previous| previous != &args) {
-                                return Err(invalid(
-                                    "legacy todo identity has conflicting pending arguments"
-                                        .to_owned(),
-                                ));
+                                pending.remove(&key);
+                                candidates.discard_reconstruction(turn_id, call_id);
+                                conflicting_pending.insert(key);
+                                continue;
                             }
                             pending.entry(key).or_insert(args);
                         }
@@ -108,9 +118,9 @@ pub(super) fn read_state(history: &StoredThreadHistory) -> ThreadStoreResult<Tod
                         {
                             continue;
                         }
-                        candidates
-                            .observe_reconstructed(turn_id, call_id, args, order)
-                            .map_err(invalid)?;
+                        // Invalid lower-provenance reconstruction cannot disable
+                        // otherwise readable canonical recorded history.
+                        let _ = candidates.observe_reconstructed(turn_id, call_id, args, order);
                     }
                     _ => {}
                 }
@@ -128,9 +138,11 @@ pub(super) fn read_state(history: &StoredThreadHistory) -> ThreadStoreResult<Tod
                 .iter()
                 .map(|item| (turn.id.clone(), item.id().to_owned()))
         })
+        .filter(|(turn, item)| !candidates.is_unusable(turn, item))
         .collect();
     Ok(TodoHistoryRead {
         latest: candidates.latest(),
+        read_warning: candidates.read_warning(),
         visible_items,
         plans: candidates,
     })
@@ -236,14 +248,44 @@ mod tests {
     }
 
     #[test]
-    fn conflicting_completed_identity_fails_instead_of_rewriting_history() {
+    fn conflicting_identity_is_excluded_without_losing_other_readable_plans() {
         let thread = ThreadId::default();
-        let items = vec![
+        let mut items = vec![
+            start("prior"),
+            record(thread, "prior", "safe", "Readable"),
             start("one"),
             record(thread, "one", "a", "First"),
             record(thread, "one", "a", "Changed"),
         ];
-        assert!(restore(&history(thread, items)).is_err());
+        let state = read_state(&history(thread, items.clone())).unwrap();
+        assert_eq!(state.latest.unwrap().item_id, "safe");
+        assert!(state.read_warning.unwrap().contains("conflicting"));
+        assert!(
+            !state
+                .visible_items
+                .contains(&("one".to_owned(), "a".to_owned()))
+        );
+        assert!(
+            !state.plans.contains_accepted(
+                "one",
+                "a",
+                &serde_json::from_value(json!({"plan": [{"step": "First", "status": "pending"}]}))
+                    .unwrap()
+            )
+        );
+        items.push(record(thread, "one", "later", "New complete snapshot"));
+        let state = read_state(&history(thread, items.clone())).unwrap();
+        assert_eq!(state.latest.unwrap().item_id, "later");
+        assert!(state.read_warning.is_none());
+        items.push(RolloutItem::EventMsg(EventMsg::ThreadRolledBack(
+            ThreadRolledBackEvent { num_turns: 1 },
+        )));
+        let state = read_state(&history(thread, items)).unwrap();
+        assert_eq!(state.latest.unwrap().item_id, "safe");
+        assert!(
+            state.read_warning.is_none(),
+            "removed conflicts must not taint the surviving branch"
+        );
     }
 
     fn legacy_pair(id: &str, result: &str) -> Vec<RolloutItem> {
@@ -286,6 +328,16 @@ mod tests {
         let thread = ThreadId::default();
         let mut items = vec![start("one"), record(thread, "one", "a", "Accepted")];
         items.extend(legacy_pair("b", "Tool failed"));
+        let pair = legacy_pair("conflicting-pending", "Plan updated");
+        items.push(pair[0].clone());
+        let mut conflict = pair[0].clone();
+        if let RolloutItem::ResponseItem(envelope) = &mut conflict {
+            if let ResponseItem::FunctionCall { arguments, .. } = &mut envelope.item {
+                *arguments = arguments.replace("Recovered", "Contradictory");
+            }
+        }
+        items.push(conflict);
+        items.push(pair[1].clone());
         assert_eq!(
             restore(&history(thread, items)).unwrap().unwrap().args.plan[0].step,
             "Accepted"
@@ -353,6 +405,40 @@ mod tests {
         let mut items = vec![start("one")];
         items.extend(legacy_pair("a", "Plan updated"));
         items.push(record(thread, "one", "a", "Conflicting record"));
-        assert!(restore(&history(thread, items)).is_err());
+        let state = read_state(&history(thread, items)).unwrap();
+        assert!(state.latest.is_none());
+        assert!(state.read_warning.unwrap().contains("conflicting"));
+        // A future snapshot must not make an older, independently readable
+        // complete snapshot disappear. A later usable snapshot supersedes it.
+        let mut future = record(thread, "future", "future-call", "Future");
+        if let RolloutItem::EventMsg {
+            event: EventMsg::ItemCompleted(event),
+            ..
+        } = &mut future
+        {
+            if let TurnItem::FunctionCallOutput(output) = &mut event.item {
+                if let FunctionCallOutputBody::Text(text) = &mut output.output {
+                    *text = text.replace("\"version\":1", "\"version\":2");
+                }
+            }
+        }
+        let mut items = vec![
+            start("one"),
+            record(thread, "one", "safe", "Readable"),
+            start("future"),
+            future,
+        ];
+        let state = read_state(&history(thread, items.clone())).unwrap();
+        assert_eq!(state.latest.unwrap().item_id, "safe");
+        assert!(state.read_warning.unwrap().contains("could not be read"));
+        assert!(
+            !state
+                .visible_items
+                .contains(&("future".to_owned(), "future-call".to_owned()))
+        );
+        items.push(record(thread, "future", "new", "Readable again"));
+        let state = read_state(&history(thread, items)).unwrap();
+        assert_eq!(state.latest.unwrap().item_id, "new");
+        assert!(state.read_warning.is_none());
     }
 }

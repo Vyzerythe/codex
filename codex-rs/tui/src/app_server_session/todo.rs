@@ -123,9 +123,6 @@ pub(crate) async fn read_recorded_todo(
             }
             pages.observe(&entry.turn_id, &entry.item.payload)?;
         }
-        if pages.plans.latest().is_some() && pages.covers(&scope) {
-            return pages.finish(&scope, metadata.thread.history_mode);
-        }
         match page.next_cursor {
             Some(next) if seen.insert(next.clone()) => cursor = Some(next),
             Some(_) => return Err("Native todo history repeated a continuation cursor.".to_owned()),
@@ -185,6 +182,7 @@ impl PageState {
         scope.frontier.as_ref().is_none_or(|frontier| {
             self.visible
                 .contains(&(frontier.turn_id.clone(), frontier.item_id.clone()))
+                && !self.plans.is_unusable(&frontier.turn_id, &frontier.item_id)
         }) && scope.plan.as_ref().is_none_or(|plan| {
             if plan.provenance == TodoRecordProvenance::Recorded {
                 self.plans
@@ -206,7 +204,9 @@ impl PageState {
                 "Native history has not caught up to the observed live frontier.".to_owned(),
             );
         }
-        Ok(response(scope, self.plans.latest(), mode))
+        let mut result = response(scope, self.plans.latest(), mode);
+        result.read_error = self.plans.read_warning();
+        Ok(result)
     }
 }
 
@@ -347,7 +347,9 @@ async fn read_local_legacy(
     }) {
         return Err("Legacy source does not cover the observed native frontier.".to_owned());
     }
-    Ok(response(scope, state.latest, ThreadHistoryMode::Legacy))
+    let mut result = response(scope, state.latest, ThreadHistoryMode::Legacy);
+    result.read_error = state.read_warning;
+    Ok(result)
 }
 
 fn response(
@@ -449,7 +451,17 @@ mod todo_native_reader_tests {
         let mut pages = PageState::new(scope.thread_id);
         pages.observe("turn", &record("a", "accepted")).unwrap();
         assert!(!pages.covers(&scope));
-        assert!(pages.observe("turn", &record("a", "conflict")).is_err());
+        pages.observe("turn", &record("a", "conflict")).unwrap();
+        assert!(pages.plans.latest().is_none());
+        assert!(pages.plans.read_warning().unwrap().contains("conflicting"));
+        scope.frontier = Some(TodoHistoryFrontier {
+            turn_id: "turn".to_owned(),
+            item_id: "a".to_owned(),
+        });
+        assert!(
+            !pages.covers(&scope),
+            "a quarantined identity cannot cover the live frontier"
+        );
         assert!(pages.finish(&scope, ThreadHistoryMode::Paginated).is_err());
     }
 

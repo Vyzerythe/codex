@@ -76,7 +76,8 @@ impl TodoState {
     fn context_json(&self) -> String {
         let mut view = json!({
             "thread": self.owner_thread_id,
-            "currency": if self.from_live { "accepted_by_this_running_core" } else { "latest_recorded_historical_coverage_unverified" },
+            "currency": if self.unavailable.is_some() { "latest_readable_history_incomplete_not_current" }
+                else if self.from_live { "accepted_by_this_running_core" } else { "latest_recorded_historical_coverage_unverified" },
             "update_plan_available": self.update_available,
             "history_unavailable": self.unavailable.as_deref().map(|text| clip(text, 512)),
             "source": self.latest.as_ref().map(|todo| json!({
@@ -284,6 +285,15 @@ mod todo_context_tests {
                 .1
                 .is_empty()
         );
+        let mut incomplete = section;
+        incomplete.from_live = false;
+        incomplete.unavailable = Some("A newer record could not be read.".to_owned());
+        let value: serde_json::Value = serde_json::from_str(&incomplete.context_json()).unwrap();
+        assert_eq!(
+            value["currency"],
+            "latest_readable_history_incomplete_not_current"
+        );
+        assert_eq!(value["plan"][0]["step"], "Verify");
     }
 
     #[test]

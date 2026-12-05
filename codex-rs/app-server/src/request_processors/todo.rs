@@ -87,6 +87,7 @@ impl ThreadRequestProcessor {
                     }
                     Ok((
                         state.latest,
+                        state.read_warning,
                         mode,
                         params.required_frontier.clone(),
                         params
@@ -104,7 +105,7 @@ impl ThreadRequestProcessor {
         };
         let (latest, coverage, read_error, history_mode, covered_frontier, covered_plan) =
             match result {
-                Ok((latest, mode, frontier, plan)) => (
+                Ok((latest, warning, mode, frontier, plan)) => (
                     latest.map(|todo| RecordedTodo {
                         owner_thread_id: todo.owner_thread_id.to_string(),
                         source_thread_id: todo.source_thread_id.map(|id| id.to_string()),
@@ -117,7 +118,7 @@ impl ThreadRequestProcessor {
                         },
                     }),
                     TodoHistoryCoverage::RecordedHistoryUnverified,
-                    None,
+                    warning,
                     mode,
                     frontier,
                     plan,

@@ -133,19 +133,23 @@ impl Session {
                     HistoryInitialization::New | HistoryInitialization::Cleared
                 );
             let result = if fresh {
-                Ok(None)
+                Ok((None, None))
             } else if self.services.live_thread.is_none() {
                 Err("Persistent todo history is unavailable in this runtime.".to_owned())
             } else {
                 match Box::pin(self.flush_rollout()).await {
-                    Ok(()) => Box::pin(codex_thread_store::todo_history::restore_todo(
+                    Ok(()) => codex_thread_store::todo_history::read_todo_history(
                         self.services.thread_store.as_ref(),
                         LoadThreadHistoryParams {
                             thread_id: self.thread_id,
                             include_archived: true,
                         },
-                    ))
+                    )
                     .await
+                    .and_then(|history| {
+                        codex_thread_store::todo_history::reconstruct_todo_history(&history)
+                    })
+                    .map(|history| (history.latest, history.read_warning))
                     .map_err(|error| error.to_string()),
                     Err(error) => Err(error.to_string()),
                 }
@@ -166,9 +170,9 @@ impl Session {
                 );
             }
             match result {
-                Ok(latest) => {
+                Ok((latest, warning)) => {
                     state.latest = latest;
-                    state.unavailable = None;
+                    state.unavailable = warning;
                 }
                 Err(error) => {
                     // A native rollback-aware checkpoint can preserve last-recorded data,
