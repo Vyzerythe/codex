@@ -17,6 +17,7 @@ on:
       - 'codex-rs/core/src/session/inject.rs'
       - 'codex-rs/core/src/tools/handlers/plan.rs'
       - 'codex-rs/core/tests/todo_continuity.rs'
+      - 'codex-rs/core/tests/todo_children.rs'
       - 'maintenance/todo-continuity/**'
       - '.github/workflows/todo-foundation-windows.yml'
   workflow_dispatch:

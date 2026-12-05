@@ -53,6 +53,13 @@ def check_components(source, output, env, run):
             cold_passed += expected
     if cold_passed == 4:
         checks.append({"package": "codex-core", "target": "todo_continuity", "passed": 4, "ignored": 0})
+    code, text = run(["cargo", "test", "--release", "--locked", "-p", "codex-core",
+                      "--test", "todo_children", "-j", "2", "--", "--test-threads=1"],
+                     source / "codex-rs", output / "child-lifecycle.log", env, check=False)
+    if code or not re.search(r"test result: ok\. 4 passed; 0 failed; 0 ignored;", text):
+        failures.append("child ownership/reentry lifecycle")
+    else:
+        checks.append({"package": "codex-core", "target": "todo_children", "passed": 4, "ignored": 0})
     for package, name, expected in [
         ("codex-protocol", "todo_snapshot::tests", 4),
         ("codex-uds", "implicit_peer_validation_rejects_elevated_listener", 1),
