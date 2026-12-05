@@ -83,7 +83,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
-        if: always() && steps.cache.outputs.cache-primary-key != '' && steps.cache.outputs.cache-hit != 'true'
+        # A production type failure adds little reusable output to the restored
+        # cache. Publish its diagnostics promptly; preserve expensive subsequent
+        # native test compilation even when a behavioral check fails.
+        if: always() && hashFiles('scratch/todo-continuity-core/production-typecheck.ok') != '' && steps.cache.outputs.cache-primary-key != '' && steps.cache.outputs.cache-hit != 'true'
         with:
           path: |
             D:\c\registry

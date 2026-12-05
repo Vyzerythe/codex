@@ -50,7 +50,7 @@ impl ThreadRequestProcessor {
                         codex_thread_store::todo_history::reconstruct_todo_history(&history)
                             .map_err(|error| error.to_string())?;
                     let mode = history.items.first().and_then(|item| match item {
-                        codex_history::RolloutItem::SessionMeta(meta) => {
+                        codex_rollout::RolloutItem::SessionMeta(meta) => {
                             Some(meta.meta.history_mode.into())
                         }
                         _ => None,

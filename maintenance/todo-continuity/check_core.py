@@ -24,6 +24,7 @@ def check_components(source, output, env, run):
     # native test executables. This never substitutes for their execution.
     run(["cargo", "check", "--release", "--locked", "-p", "codex-tui", "--lib", "-j", "2"],
         source / "codex-rs", output / "production-typecheck.log", env)
+    (output / "production-typecheck.ok").touch(exist_ok=False)
     run(["cargo", "check", "--release", "--locked", "-p", "codex-core", "--test", "todo_continuity", "-j", "2"],
         source / "codex-rs", output / "cold-lifecycle-typecheck.log", env)
     run(["cargo", "build", "--release", "--locked", "-p", "codex-exec-server", "-p", "codex-code-mode-host", "--bins", "-j", "2"],
