@@ -170,9 +170,13 @@
       "id": "authenticated-backend-pairing",
       "state": "candidate-not-qualified",
       "origin_commits": [
-        "c02335b50ae9fa410e7506faa01d3917e6fdc5ab"
+        "c02335b50ae9fa410e7506faa01d3917e6fdc5ab",
+        "85ff5245d9bff0ae453f1f378622a491414cc152"
       ],
       "native_paths": [
+        "codex-rs/cli/src/main.rs",
+        "codex-rs/cli/src/daemon_install.rs",
+        "codex-rs/cli/src/daemon_install_tests.rs",
         "codex-rs/tui/src/chatwidget/todo_pairing_tests.rs",
         "codex-rs/uds/src/lib.rs",
         "codex-rs/uds/src/lib_tests.rs",
@@ -180,11 +184,13 @@
       ],
       "requirements": [
         "Bind coverage claims to authenticated local backend process/image/home/hash and exact client configuration.",
-        "Reject elevated/foreign/unknown peers and report absent capability or connection evidence explicitly."
+        "Reject elevated/foreign/unknown peers and report absent capability or connection evidence explicitly.",
+        "CLI backend promotion uses --from-cli --yes --no-restart; a running daemon refuses before confirmation, and the native under-lock recheck rejects a backend appearing during confirmation."
       ],
       "gates": [
         "todo_peer_identity_check",
         "implicit_peer_validation_rejects_elevated_listener",
+        "daemon_install::tests::no_restart_",
         "connected-pair"
       ],
       "evidence_scope": "Selected daemon identity alone does not establish any terminal's current connection."

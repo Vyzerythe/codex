@@ -28,11 +28,15 @@ INPUTS = {
     "hook_view_tests": "codex-rs/tui/src/transcript_view/layout_tests.rs",
     "personal_inventory": "maintenance/personal-preservation/inventory.json",
     "inventory_validator": "maintenance/personal-preservation/inventory.py",
+    "backend_activation_cli": "codex-rs/cli/src/main.rs",
+    "backend_activation_policy": "codex-rs/cli/src/daemon_install.rs",
+    "backend_activation_tests": "codex-rs/cli/src/daemon_install_tests.rs",
 }
 OWNERSHIP_SOURCES = (
     "codex-rs/install-context/src/lib.rs",
     "codex-rs/tui/src/update_action.rs",
     "codex-rs/app-server-daemon/src/managed_install.rs",
+    "codex-rs/app-server-daemon/src/prepare_install.rs",
 )
 
 

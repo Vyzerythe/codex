@@ -24,7 +24,7 @@ def check_components(source, output, env, run):
     # native test executables. This never substitutes for their execution.
     run(["cargo", "check", "--release", "--locked", "--keep-going",
          "-p", "codex-protocol", "-p", "codex-thread-store", "-p", "codex-core",
-         "-p", "codex-tui", "-p", "codex-uds", "--lib", "--tests", "-j", "2"],
+         "-p", "codex-tui", "-p", "codex-uds", "-p", "codex-cli", "--lib", "--tests", "-j", "2"],
         source / "codex-rs", output / "production-typecheck.log", env)
     (output / "production-typecheck.ok").touch(exist_ok=False)
     failures = []
@@ -60,6 +60,14 @@ def check_components(source, output, env, run):
         failures.append("child ownership/reentry lifecycle")
     else:
         checks.append({"package": "codex-core", "target": "todo_children", "passed": 4, "ignored": 0})
+    code, text = run(["cargo", "test", "--release", "--locked", "-p", "codex-cli",
+                      "--bin", "codex", "-j", "2", "daemon_install::tests::no_restart_",
+                      "--", "--test-threads=1"],
+                     source / "codex-rs", output / "backend-no-restart.log", env, check=False)
+    if code or not re.search(r"test result: ok\. 4 passed; 0 failed; 0 ignored;", text):
+        failures.append("CLI backend no-restart policy")
+    else:
+        checks.append({"package": "codex-cli", "filter": "daemon_install::tests::no_restart_", "passed": 4, "ignored": 0})
     for package, name, expected in [
         ("codex-protocol", "todo_snapshot::tests", 4),
         ("codex-uds", "implicit_peer_validation_rejects_elevated_listener", 1),
