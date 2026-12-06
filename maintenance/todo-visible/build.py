@@ -266,6 +266,12 @@ def build(args):
                 for name in ("codex", "codex-exec-server", "codex-code-mode-host")}
     built = binaries["bin/codex.exe"]
     official, release_integrity = official_package(version, output)
+    historical = official
+    historical_integrity = release_integrity
+    if version != target["upstream_version"]:
+        historical_output = output / "historical-stock"
+        historical_output.mkdir()
+        historical, historical_integrity = official_package(target["upstream_version"], historical_output)
     metadata = read_json(official / "codex-package.json")
     if (metadata.get("version") != version or metadata.get("entrypoint") != "bin/codex.exe"
             or metadata.get("execServer", "bin/codex-exec-server.exe") != "bin/codex-exec-server.exe"):
@@ -316,7 +322,7 @@ def build(args):
     fixtures = logs / "continuity/persisted-fixtures"
     cold_package = qualify_packaged_reads(package, fixtures, logs / "packaged-cold")
     try:
-        qualify_packaged_reads(official, fixtures, logs / "stock-backend-control")
+        qualify_packaged_reads(historical, fixtures, logs / "stock-backend-control")
     except ValueError as error:
         if "does not advertise native todo snapshot version 1" not in str(error):
             raise
@@ -324,21 +330,6 @@ def build(args):
     else:
         raise ValueError("stock-backend negative control unexpectedly satisfied the downstream capability")
     new_json(artifact / "packaged-cold.json", cold_package)
-    # Keep the historically different capture/context controls fixed when a
-    # future upstream learns the behavior. Current stock compatibility remains
-    # independently checked by the normal terminal reader against its package.
-    historical = official
-    historical_integrity = release_integrity
-    if version != target["upstream_version"]:
-        historical_output = output / "historical-stock"
-        historical_output.mkdir()
-        historical, historical_integrity = official_package(target["upstream_version"], historical_output)
-    from package_runtime import qualify_runtime_matrix
-    socket_root = output / "sockets"
-    runtime_comparison = qualify_runtime_matrix(package, historical, probes / "connected-check.exe",
-        logs / "packaged-runtime", socket_root, official)
-    runtime_comparison["historical_stock_inputs"] = historical_integrity
-    new_json(artifact / "runtime-comparison.json", runtime_comparison)
     new_json(artifact / "qualification.json", {
         "schema": 1, "kind": "continuity-candidate", "requirement": native_feature["requirement"],
         "render_requirement": target["requirement"],
@@ -350,7 +341,8 @@ def build(args):
         "personal_inventory_sha256": sha256(artifact / "personal-inventory.json"),
         "inventory_coverage_sha256": sha256(artifact / "inventory-coverage.json"),
         "packaged_cold_sha256": sha256(artifact / "packaged-cold.json"),
-        "runtime_comparison_sha256": sha256(artifact / "runtime-comparison.json"),
+        "runtime_qualification": "pending-local-runtime",
+        "historical_stock_inputs": historical_integrity,
         "stock_backend_control": stock_backend_control,
         "provenance_sha256": sha256(artifact / "build-provenance.json"),
         "files": inventory(package), "logs": inventory(logs), "probes": inventory(probes), "licenses": inventory(licenses),

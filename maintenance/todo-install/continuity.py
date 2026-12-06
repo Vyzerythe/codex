@@ -54,7 +54,7 @@ def cases(rows, label):
     return mapped
 
 
-def verify_probe(directory, relative, entry, backend, probe, capture=False):
+def verify_probe(directory, relative, entry, backend, probe, control_commit, capture=False):
     require(isinstance(entry, dict) and entry.get("backend_sha256") == backend
             and entry.get("probe_sha256") == probe, "probe binary identity differs")
     proof = bound_json(directory, "logs/packaged-runtime/" + relative + "/restoration.json",
@@ -64,6 +64,7 @@ def verify_probe(directory, relative, entry, backend, probe, capture=False):
             "rendered frame differs")
     require(proof.get("server_executable_sha256" if capture else "server_sha256") == backend,
             "observed socket peer differs")
+    require(proof.get("probe_control_commit") == control_commit, "compiled probe revision differs")
     if capture:
         require(proof.get("schema") == 2 and proof.get("kind") == "connected-todo-continuity"
                 and proof.get("todo_snapshot_version") == 1
@@ -78,7 +79,7 @@ def verify_probe(directory, relative, entry, backend, probe, capture=False):
     return proof
 
 
-def verify(directory, record):
+def verify_build(directory, record):
     require(record.get("requirement") == REQUIREMENT, "unsupported requirement")
     inventory = bound_json(directory, "personal-inventory.json", record.get("personal_inventory_sha256"))
     require(inventory == base.read_json(contract.ROOT / "maintenance/personal-preservation/inventory.json"),
@@ -128,6 +129,29 @@ def verify(directory, record):
                 and isinstance(row.get("native_acceptance_item"), str) and row["native_acceptance_item"]
                 and row.get("bounded_page_excluded_plan") == name.startswith("paginated"),
                 "cold restoration incomplete")
+    return binaries
+
+
+def verify(directory, record):
+    binaries = verify_build(directory, record)
+    require(record.get("runtime_qualification") == "complete-local-runtime",
+            "normal-user runtime qualification is pending")
+    build = bound_json(directory, "build-qualification.json", record.get("build_manifest_sha256"))
+    require(build.get("runtime_qualification") == "pending-local-runtime", "remote build stage differs")
+    for name in ("schema", "kind", "requirement", "repository", "render_requirement", "upstream_version", "upstream_commit",
+                 "control_commit", "gate_inputs", "ownership_inputs", "package_kind", "controls", "native_feature",
+                 "continuity_components", "personal_inventory_sha256", "inventory_coverage_sha256",
+                 "packaged_cold_sha256", "stock_backend_control", "historical_stock_inputs", "provenance_sha256",
+                 "installer_ownership_boundary_qualified", "files", "probes", "licenses", "run_id"):
+        require(build.get(name) == record.get(name), "local bundle changed remote evidence: " + name)
+    require(all(record["logs"].get(name) == entry for name, entry in build.get("logs", {}).items()),
+            "local bundle changed original logs")
+    acquisition = bound_json(directory, "build-acquisition.json", record.get("build_acquisition_sha256"))
+    require(acquisition.get("control_commit") == record["control_commit"]
+            and int(acquisition.get("run_id", -1)) == int(record["run_id"])
+            and isinstance(acquisition.get("artifact_sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", acquisition["artifact_sha256"]),
+            "authenticated build acquisition differs")
     runtime = bound_json(directory, "runtime-comparison.json", record.get("runtime_comparison_sha256"))
     require(runtime.get("schema") == 1 and runtime.get("kind") == "packaged-stock-custom-runtime-comparison"
             and runtime.get("connected_render_qualified") is True, "runtime comparison incomplete")
@@ -152,13 +176,14 @@ def verify(directory, record):
         require(set(restorations) == set(peers), "terminal/server combinations incomplete")
         items = set()
         for role, identity in peers.items():
-            proof = verify_probe(directory, name + "/" + role + "-restore", restorations[role], identity, probe)
+            proof = verify_probe(directory, name + "/" + role + "-restore", restorations[role], identity, probe, record["control_commit"])
             require(proof.get("thread_id") == row.get("thread_id")
                     and isinstance(proof.get("item_id"), str) and proof["item_id"], "restored owner/item differs")
             items.add(proof["item_id"])
         require(len(items) == 1, "stock/custom terminal readers disagree")
         if name == "legacy-direct":
-            verify_probe(directory, name + "/connected-capture", row.get("connected_capture"), peers["custom"], probe, True)
+            verify_probe(directory, name + "/connected-capture", row.get("connected_capture"), peers["custom"], probe,
+                         record["control_commit"], True)
         clients = row.get("stock_frontends", {})
         expected_clients = set(peers) - {"custom"} if name.startswith("legacy") else set()
         require(set(clients) == expected_clients, "stock frontend combinations incomplete")

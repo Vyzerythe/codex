@@ -27,6 +27,17 @@ REQUIREMENT = "native-todos-visible-tools-collapsed/v1"
 
 
 def verified_artifact(directory, manifest_sha256, control_commit, version, expected_upstream=None):
+    return _verified_artifact(directory, manifest_sha256, control_commit, version, expected_upstream, True)
+
+
+def verified_build_artifact(directory, manifest_sha256, control_commit, version, expected_upstream=None):
+    record, metadata = _verified_artifact(directory, manifest_sha256, control_commit, version, expected_upstream, False)
+    if record.get("kind") != "continuity-candidate" or record.get("runtime_qualification") != "pending-local-runtime":
+        raise ValueError("artifact is not a build candidate awaiting normal-user runtime qualification")
+    return record, metadata
+
+
+def _verified_artifact(directory, manifest_sha256, control_commit, version, expected_upstream, require_runtime):
     manifest = directory / "qualification.json"
     if base.sha256(manifest) != manifest_sha256:
         raise ValueError("qualification evidence identity changed")
@@ -87,7 +98,7 @@ def verified_artifact(directory, manifest_sha256, control_commit, version, expec
     if base.sha256(directory / "build-provenance.json") != record.get("provenance_sha256"):
         raise ValueError("build provenance differs from the accepted evidence")
     if complete:
-        continuity.verify(directory, record)
+        (continuity.verify if require_runtime else continuity.verify_build)(directory, record)
     return record, metadata
 
 
@@ -273,6 +284,10 @@ def main():
     install = commands.add_parser("install", help="install a successful authenticated qualification artifact")
     install.add_argument("--run", type=int, required=True)
     install.add_argument("--version", required=True)
+    qualify = commands.add_parser("qualify-candidate", help="qualify an authenticated build in private local homes without selecting it")
+    qualify.add_argument("--run", type=int, required=True)
+    qualify.add_argument("--version", required=True)
+    qualify.add_argument("--output", type=Path, required=True)
     select = commands.add_parser("select-retained", help="manual package rollback; never restores databases")
     select.add_argument("--package", type=Path, required=True)
     previous = select.add_mutually_exclusive_group(required=True)
@@ -295,15 +310,28 @@ def main():
             result = controller.freeze(args.output, args.build_control)
         elif args.command == "protect":
             result = base.protect(home, args.expected_sha256, args.expected_current, args.lock_timeout)
-        elif args.command == "install":
+        elif args.command in ("install", "qualify-candidate"):
+            from local_qualification import require_normal_user, qualify
+            require_normal_user()
             current = home / "packages/standalone/current"
-            previous = current.resolve(strict=True)
-            output = home / "packages/standalone/todo-visible-downloads" / uuid.uuid4().hex
+            previous = current.resolve(strict=True) if args.command == "install" else None
+            output = (home / "packages/standalone/todo-visible-downloads" / uuid.uuid4().hex
+                      if args.command == "install" else args.output.resolve())
             artifact, acquisition = github_artifact.download(args.run, output)
+            upstream = github_artifact.upstream_commit(args.version)
+            if base.read_json(artifact / "qualification.json").get("runtime_qualification") == "pending-local-runtime":
+                artifact = qualify(artifact, acquisition, output / "qualified", args.version, upstream,
+                                   verified_build_artifact, verified_artifact,
+                                   home / "tmp/qualification-sockets" if args.command == "install" else output / "sockets")
             manifest = artifact / "qualification.json"
-            result = install_artifact(home, artifact, base.sha256(manifest),
-                acquisition["control_commit"], args.version, previous, args.lock_timeout,
-                github_artifact.upstream_commit(args.version))
+            if args.command == "qualify-candidate":
+                qualification, _ = verified_artifact(artifact, base.sha256(manifest), acquisition["control_commit"], args.version, upstream)
+                result = {"artifact": str(artifact), "manifest_sha256": base.sha256(manifest),
+                          "qualification": "continuity-package-qualified" if qualification["kind"] == "continuity-candidate" else "render-qualified",
+                          "selected": False}
+            else:
+                result = install_artifact(home, artifact, base.sha256(manifest),
+                    acquisition["control_commit"], args.version, previous, args.lock_timeout, upstream)
         elif args.command == "select-retained":
             result = select_retained(home, args.package, args.expected_current, args.lock_timeout)
         elif args.command == "prepare":

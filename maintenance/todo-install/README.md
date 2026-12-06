@@ -11,7 +11,7 @@ The `continuity-candidate` label alone never qualifies a package. Selection also
 requires the complete identity-bound native, cold, rendering, compatibility and
 capture/context-control evidence; partial evidence is rejected before selection.
 
-Requirements: Windows x64, current Python (`py`, 3.13 or newer), and native Git
+Requirements: Windows x64, current Python (`py`, 3.14 or newer), and native Git
 with existing noninteractive GitHub credentials. No sign-in window is opened.
 The command can run directly from this checkout:
 
@@ -66,6 +66,26 @@ py -B maintenance/todo-install/command.py install --version <exact-version> --ru
 py -B maintenance/todo-install/command.py qualify-pair
 py -B maintenance/todo-install/command.py status
 ```
+
+GitHub builds the release package and runs native component, rendering and cold
+persistence checks. Its Windows machines run as administrators; the positive
+authenticated socket checks require a normal user. Those runtime checks run
+locally in private homes with a loopback provider, without using a model account
+or selecting the package. They reuse the exact compiled package and probe.
+The automatic standalone component build is disabled because the package build
+already includes that same component gate; manual component dispatch remains.
+
+For qualification and review without installation:
+
+```powershell
+py -B maintenance/todo-install/command.py qualify-candidate --version <exact-version> --run <successful-build-run-id> --output <new-directory>
+```
+
+Run under a normal, non-elevated user token. The original authenticated build
+evidence stays unchanged; a new bundle binds it to all local runtime reports and
+frames. A build-only candidate is never eligible for selection. `install` performs
+this qualification before selection when needed. Existing terminals and the
+default daemon are not stopped or updated by these private checks.
 
 Installation authenticates the repository, workflow, branch, source commit and
 successful run, checks GitHub's artifact digest, then checks the exact candidate's

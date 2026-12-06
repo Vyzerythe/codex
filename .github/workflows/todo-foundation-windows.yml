@@ -1,27 +1,6 @@
 name: Todo continuity component checks
 
 on:
-  push:
-    branches: [feature/todo-preservation]
-    paths:
-      - 'codex-rs/protocol/**'
-      - 'codex-rs/thread-store/**'
-      - 'codex-rs/uds/**'
-      - 'codex-rs/cli/**'
-      - 'codex-rs/app-server*/**'
-      - 'codex-rs/tui/**'
-      - 'codex-rs/core/src/session/todo.rs'
-      - 'codex-rs/core/src/session/todo_tests.rs'
-      - 'codex-rs/core/src/session/world_state.rs'
-      - 'codex-rs/core/src/context/world_state/**'
-      - 'codex-rs/core/src/agent/history.rs'
-      - 'codex-rs/core/src/session/inject.rs'
-      - 'codex-rs/core/src/tools/handlers/plan.rs'
-      - 'codex-rs/core/tests/todo_continuity.rs'
-      - 'codex-rs/core/tests/todo_children.rs'
-      - 'maintenance/todo-continuity/**'
-      - 'maintenance/personal-preservation/**'
-      - '.github/workflows/todo-foundation-windows.yml'
   workflow_dispatch:
 
 permissions:

@@ -101,17 +101,23 @@ class Installation(unittest.TestCase):
             native.assert_not_called()
         self.assertEqual((self.root / "current").resolve(), self.original)
 
-    def test_current_continuity_label_without_complete_evidence_keeps_selection(self):
+    def test_build_candidate_with_pending_runtime_keeps_selection(self):
         metadata_path = self.artifact / "package/codex-package.json"
         metadata = base.read_json(metadata_path)
         metadata["version"] = "0.175.0-alpha.27+todo-preserved." + "a" * 12
         metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
         self.record.update({"kind": "continuity-candidate", "requirement": command.continuity.REQUIREMENT,
-            "render_requirement": command.REQUIREMENT, "files": base.inventory(self.artifact / "package")})
+            "render_requirement": command.REQUIREMENT, "runtime_qualification": "pending-local-runtime",
+            "files": base.inventory(self.artifact / "package")})
         self.manifest.write_text(json.dumps(self.record), encoding="utf-8")
         self.sha = base.sha256(self.manifest)
-        with self.assertRaisesRegex(ValueError, "continuity evidence"):
-            self.install()
+        # Isolate the boundary after successful build verification; runtime
+        # evidence must still gate every native installation action.
+        with patch.object(command.continuity, "verify_build", return_value={}), \
+             patch.object(command, "native_package_check") as native:
+            with self.assertRaisesRegex(ValueError, "runtime qualification is pending"):
+                self.install()
+            native.assert_not_called()
         self.assertEqual((self.root / "current").resolve(), self.original)
 
     def test_successful_but_unaccepted_controller_is_refused(self):
