@@ -5,8 +5,9 @@ from unittest.mock import patch
 import discovery
 
 
-def release(identity, version, draft=False):
-    return {"id": identity, "tag_name": "rust-v" + version, "draft": draft}
+def release(identity, version, draft=False, prerelease=None):
+    return {"id": identity, "tag_name": "rust-v" + version, "draft": draft,
+            "prerelease": "-" in version if prerelease is None else prerelease}
 
 
 class ReleaseDiscovery(unittest.TestCase):
@@ -32,9 +33,12 @@ class ReleaseDiscovery(unittest.TestCase):
         self.assertEqual(result["channel"], "alpha")
         self.assertEqual(result["upstream_commit"], "b" * 40)
 
-    def test_stable_does_not_switch_to_alpha_and_an_unknown_stream_cannot_query(self):
+    def test_stable_requires_official_stable_metadata_and_unknown_stream_cannot_query(self):
+        releases = [release(1, "0.175.0-alpha.99"), release(2, "0.174.1"), release(3, "0.174.0"),
+                    release(4, "9.0.0", prerelease=True), release(5, "8.0.0", prerelease="false"),
+                    {"id": 6, "tag_name": "rust-v7.0.0", "draft": False}]
         with patch.object(discovery, "credential", return_value="synthetic") as credentials, \
-             patch.object(discovery, "api", return_value=[release(1, "0.175.0-alpha.99"), release(2, "0.174.1"), release(3, "0.174.0")]), \
+             patch.object(discovery, "api", return_value=releases), \
              patch.object(discovery, "upstream_commit", return_value="b" * 40):
             with self.assertRaisesRegex(ValueError, "explicit"):
                 discovery.discover("automatic")

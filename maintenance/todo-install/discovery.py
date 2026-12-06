@@ -39,6 +39,8 @@ def discover(channel):
         for release in batch:
             if release.get("draft") is not False:
                 continue
+            if channel == "stable" and release.get("prerelease") is not False:
+                continue
             tag = release.get("tag_name", "")
             if not isinstance(tag, str) or not tag.startswith("rust-v"):
                 continue
