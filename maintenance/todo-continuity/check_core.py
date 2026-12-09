@@ -16,6 +16,10 @@ def check_components(source, output, env, run):
     source, output = Path(source), Path(output)
     output.mkdir(parents=True, exist_ok=False)
     env = env.copy()
+    # The producer records this count; the remote hosted build keeps two jobs.
+    jobs = env.get("TODO_BUILD_JOBS", "2")
+    if not (jobs.isdigit() and 1 <= int(jobs) <= 64):
+        raise ValueError("invalid compile job count")
     runtime_temp = output / "runtime-temp"
     runtime_temp.mkdir()
     for name in ("TMP", "TEMP", "TMPDIR"):
@@ -24,11 +28,11 @@ def check_components(source, output, env, run):
     # native test executables. This never substitutes for their execution.
     run(["cargo", "check", "--release", "--locked", "--keep-going",
          "-p", "codex-protocol", "-p", "codex-thread-store", "-p", "codex-core",
-         "-p", "codex-tui", "-p", "codex-uds", "-p", "codex-cli", "--lib", "--tests", "-j", "2"],
+         "-p", "codex-tui", "-p", "codex-uds", "-p", "codex-cli", "--lib", "--tests", "-j", jobs],
         source / "codex-rs", output / "production-typecheck.log", env)
     (output / "production-typecheck.ok").touch(exist_ok=False)
     failures = []
-    code, _ = run(["cargo", "build", "--release", "--locked", "-p", "codex-exec-server", "-p", "codex-code-mode-host", "--bins", "-j", "2"],
+    code, _ = run(["cargo", "build", "--release", "--locked", "-p", "codex-exec-server", "-p", "codex-code-mode-host", "--bins", "-j", jobs],
         source / "codex-rs", output / "runtime-helpers-build.log", env, check=False)
     if code:
         failures.append("runtime helper build")
@@ -44,7 +48,7 @@ def check_components(source, output, env, run):
         ("remaining", [], ["--skip", "legacy_nested"], 3),
     ]:
         code, text = run(["cargo", "test", "--release", "--locked", "-p", "codex-core",
-                          "--test", "todo_continuity", "-j", "2", *selection,
+                          "--test", "todo_continuity", "-j", jobs, *selection,
                           "--", "--test-threads=1", *options],
                          source / "codex-rs", output / f"cold-lifecycle-{label}.log", cold_env, check=False)
         if code or not re.search(rf"test result: ok\. {expected} passed; 0 failed; 0 ignored;", text):
@@ -54,14 +58,14 @@ def check_components(source, output, env, run):
     if cold_passed == 4:
         checks.append({"package": "codex-core", "target": "todo_continuity", "passed": 4, "ignored": 0})
     code, text = run(["cargo", "test", "--release", "--locked", "-p", "codex-core",
-                      "--test", "todo_children", "-j", "2", "--", "--test-threads=1"],
+                      "--test", "todo_children", "-j", jobs, "--", "--test-threads=1"],
                      source / "codex-rs", output / "child-lifecycle.log", env, check=False)
     if code or not re.search(r"test result: ok\. 4 passed; 0 failed; 0 ignored;", text):
         failures.append("child ownership/reentry lifecycle")
     else:
         checks.append({"package": "codex-core", "target": "todo_children", "passed": 4, "ignored": 0})
     code, text = run(["cargo", "test", "--release", "--locked", "-p", "codex-cli",
-                      "--bin", "codex", "-j", "2", "daemon_install::tests::no_restart_",
+                      "--bin", "codex", "-j", jobs, "daemon_install::tests::no_restart_",
                       "--", "--test-threads=1"],
                      source / "codex-rs", output / "backend-no-restart.log", env, check=False)
     if code or not re.search(r"test result: ok\. 4 passed; 0 failed; 0 ignored;", text):
@@ -85,7 +89,7 @@ def check_components(source, output, env, run):
     ]:
         code, text = run(
             ["cargo", "test", "--release", "--locked", "-p", package, "--lib",
-             "-j", "2", name, "--", "--test-threads=1"],
+             "-j", jobs, name, "--", "--test-threads=1"],
             source / "codex-rs", output / (name.replace(":", "_") + ".log"), env, check=False,
         )
         result = re.search(r"test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored;", text)

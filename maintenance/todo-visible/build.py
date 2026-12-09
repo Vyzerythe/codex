@@ -27,10 +27,13 @@ sys.path.insert(0, str(ROOT / "maintenance/todo-continuity"))
 sys.path.insert(0, str(ROOT / "maintenance/personal-preservation"))
 TARGET = "x86_64-pc-windows-msvc"
 UPSTREAM = "https://github.com/openai/codex.git"
+# Elapsed seconds of each logged phase, recorded in the build provenance.
+PHASES = []
 
 
 def run(command, cwd, log=None, env=None, check=True):
     print("RUN " + " ".join(map(str, command)), flush=True)
+    started = time.monotonic()
     process = subprocess.Popen(list(map(str, command)), cwd=cwd, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                text=True, encoding="utf-8", errors="replace")
@@ -46,6 +49,8 @@ def run(command, cwd, log=None, env=None, check=True):
     finally:
         if stream:
             stream.close()
+    if log:
+        PHASES.append({"log": log.name, "seconds": round(time.monotonic() - started, 1), "exit": code})
     if check and code:
         raise RuntimeError(f"command exited {code}: {command[0]}")
     return code, "".join(output)
@@ -155,13 +160,14 @@ def official_package(version, output):
 def build(args):
     from inventory import check as check_personal_inventory
     personal_inventory = check_personal_inventory(ROOT)
-    run_id = int(os.environ["GITHUB_RUN_ID"])
+    local_request = read_json(args.local_request) if args.local_request else None
+    run_id = None if local_request else int(os.environ["GITHUB_RUN_ID"])
     target = read_json(CONTROL / "target.json")
     version = args.version or target["upstream_version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", version):
         raise ValueError("invalid requested upstream version")
     expected_commit = args.commit or (target["upstream_commit"] if version == target["upstream_version"] else None)
-    output = ROOT / "scratch/todo-build"
+    output = args.output.resolve() if args.output else ROOT / "scratch/todo-build"
     output.mkdir(parents=True, exist_ok=False)
     artifact = output / "artifact"
     artifact.mkdir()
@@ -172,11 +178,27 @@ def build(args):
     source = output / "source"
     _, control_commit = run(["git", "rev-parse", "HEAD"], ROOT)
     control_commit = control_commit.strip()
+    if local_request:
+        sys.path.insert(0, str(ROOT / "maintenance/todo-install"))
+        from local_build import verify_request, clean_source
+        # The parent producer pins the request digest; this process never re-derives it.
+        if not args.local_request_sha256:
+            raise ValueError("a local build requires the producer's pinned request digest")
+        local_request = verify_request(args.local_request, args.local_request_sha256, control_commit)
+        if (Path(local_request["output"]).resolve() != output or local_request["version"] != version
+                or (Path(local_request["cache"]) / "target").resolve()
+                != Path(os.environ.get("CARGO_TARGET_DIR") or ".").resolve()):
+            raise ValueError("local build output, cache or version differs from its pinned request")
+        clean_source()
+        shutil.copyfile(args.local_request, artifact / "local-build-request.json")
+    jobs = local_request["jobs"] if local_request else 2
     run(["git", "fetch", "--no-tags", "--depth=1", UPSTREAM, f"refs/tags/rust-v{version}"], ROOT)
     _, upstream_commit = run(["git", "rev-parse", "FETCH_HEAD^{commit}"], ROOT)
     upstream_commit = upstream_commit.strip()
     if expected_commit and upstream_commit != expected_commit:
         raise ValueError("upstream tag does not match the pinned commit")
+    if local_request and upstream_commit != local_request["upstream_commit"]:
+        raise ValueError("upstream tag does not match the local request's pinned commit")
     run(["git", "worktree", "add", "--detach", source, upstream_commit], ROOT)
     workspace_version = tomllib.loads((source / "codex-rs/Cargo.toml").read_text())["workspace"]["package"]["version"]
     if workspace_version != version:
@@ -205,10 +227,10 @@ def build(args):
     env.update({"CARGO_PROFILE_RELEASE_DEBUG": "0", "CARGO_PROFILE_RELEASE_LTO": "false",
                 "CARGO_INCREMENTAL": "0", "CARGO_NET_GIT_FETCH_WITH_CLI": "true",
                 "CARGO_TERM_COLOR": "never", "STABLE_GIT_COMMIT": control_commit,
-                "GCM_INTERACTIVE": "0", "GIT_TERMINAL_PROMPT": "0"})
+                "GCM_INTERACTIVE": "0", "GIT_TERMINAL_PROMPT": "0", "TODO_BUILD_JOBS": str(jobs)})
     v8 = v8_environment(source, output, env)
     command = ["cargo", "test", "--release", "--locked", "-p", "codex-tui", "--lib",
-               "-j", "2", "todo_visibility_", "--", "--test-threads=1"]
+               "-j", str(jobs), "todo_visibility_", "--", "--test-threads=1"]
     controls = []
 
     def gate(name, override=False):
@@ -260,7 +282,7 @@ def build(args):
     probes.mkdir()
     shutil.copyfile(probe, probes / "connected-check.exe")
     run(["cargo", "build", "--release", "--locked", "-p", "codex-cli", "-p", "codex-exec-server",
-         "-p", "codex-code-mode-host", "--bins", "-j", "2"],
+         "-p", "codex-code-mode-host", "--bins", "-j", str(jobs)],
         source / "codex-rs", logs / "cli-build.log", env)
     binaries = {f"bin/{name}.exe": Path(env["CARGO_TARGET_DIR"]) / f"release/{name}.exe"
                 for name in ("codex", "codex-exec-server", "codex-code-mode-host")}
@@ -311,7 +333,11 @@ def build(args):
                   "toolchain": (source / "codex-rs/rust-toolchain.toml").read_text(),
                   "python": sys.version,
                   "release_profile": {key: env[key] for key in env if key.startswith("CARGO_PROFILE_")},
+                  "build_jobs": jobs, "phase_seconds": list(PHASES),
                   "repository": "Vyzerythe/codex", "run_id": run_id}
+    if local_request:
+        provenance["producer"] = {"kind": "local", "build_id": local_request["build_id"],
+                                  "request_sha256": args.local_request_sha256}
     new_json(artifact / "build-provenance.json", provenance)
     new_json(package / "todo-visible-build.json", provenance)
     # The packaged executable itself must load from its final package layout.
@@ -330,6 +356,10 @@ def build(args):
     else:
         raise ValueError("stock-backend negative control unexpectedly satisfied the downstream capability")
     new_json(artifact / "packaged-cold.json", cold_package)
+    if local_request:
+        clean_source()
+        if run(["git", "rev-parse", "HEAD"], ROOT)[1].strip() != control_commit:
+            raise ValueError("local source revision changed before evidence publication")
     new_json(artifact / "qualification.json", {
         "schema": 1, "kind": "continuity-candidate", "requirement": native_feature["requirement"],
         "render_requirement": target["requirement"],
@@ -349,6 +379,7 @@ def build(args):
         "connected_pairing_qualified": False, "repository": "Vyzerythe/codex",
         "installer_ownership_boundary_qualified": True,
         "run_id": run_id,
+        **({"producer": provenance["producer"]} if local_request else {}),
     })
     print("TODO_CONTINUITY_CANDIDATE_COMPLETE " + sha256(artifact / "qualification.json"), flush=True)
 
@@ -359,4 +390,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version")
     parser.add_argument("--commit")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--local-request", type=Path)
+    parser.add_argument("--local-request-sha256")
     build(parser.parse_args())

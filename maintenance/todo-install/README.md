@@ -119,6 +119,47 @@ official resources. The authenticated historical baseline remains required for
 future-version gates. Upstream equivalence must satisfy the complete accepted
 behavior contract before a personal patch can be retired.
 
+## Local build producer
+
+GitHub's hosted Windows build stops at its four-hour job limit before packaging,
+and its administrator runners cannot run the normal-user checks. The local
+producer runs the same `build.py` gates and the same runtime qualification on
+this machine, under a normal non-elevated user token, and selects nothing:
+
+```powershell
+py -B maintenance/todo-install/local_build.py start --root D:\codex-builds\r\<8-hex> --cache D:\codex-builds\cache --jobs <n> [--version <exact-version>]
+py -B maintenance/todo-install/local_build.py qualify --root D:\codex-builds\r\<8-hex> --request-sha256 <printed-digest>
+```
+
+`start` requires committed, clean source. It freezes the controller, writes an
+immutable `request.json` binding the control commit, upstream version and
+commit, gate and ownership inputs, controller snapshot, compiler, MSVC setup,
+output and cache paths and compile job count, and passes that request's digest
+to `build.py`, which refuses any other request, output, cache, version or
+upstream commit. Output and cache must be new/inside `D:\codex-builds`, not
+behind a link, not inside each other, and not overlapping this checkout or the
+Codex home. The candidate source lands at `<root>\build\source\`; that prefix,
+separator included, must stay at or under 66 characters so the longest tracked
+upstream path fits Windows' path limit. The build runs at below-normal priority
+and is stopped, with its log retained, if free space under the cache falls
+below 10 GiB. `producer-record.json` records elapsed time, storage and job count;
+`build-provenance.json` records each phase's time.
+
+The local evidence carries `producer: {kind: local, build_id, request_sha256}`
+and no run ID; the consumer refuses any other producer shape and binds the
+acquisition to the pinned request and original build manifest. For every
+candidate the consumer requires the exact runtime peer matrix (`custom` and
+`stock`, plus `current-stock` when the candidate is newer than the target) and
+derives each stock peer's executable hash from its retained official archive,
+whose digest the build anchored.
+
+Recovery: a failed build keeps `<root>` for inspection; start a new root. A
+failed runtime qualification keeps its attempt; `qualify` retries in the next
+`qualified-<n>` directory and never rewrites the build evidence. Accept a
+result by running the frozen snapshot's consumer (`<root>\controller`), which
+stays valid after later commits. `build.py` adds a detached worktree at the
+candidate source; remove a discarded one with `git worktree remove`.
+
 `qualify-pair` is an explicit live diagnostic, separate from candidate isolation.
 It uses the compiled candidate's native client SDK to attach to the existing
 default local server, verifies its local peer and reported identity/home, requests
@@ -183,6 +224,7 @@ Focused Windows checks:
 ```powershell
 py -B maintenance/todo-visible/test_maintain.py
 py -B maintenance/todo-install/test_install.py
+py -B maintenance/todo-install/test_local_build.py
 ```
 
 These use synthetic packages and disposable real junctions. They cannot replace

@@ -4,12 +4,15 @@ Acquisition authenticates the workflow and archive; command.py verifies package,
 log and probe inventories before calling this consumer. Package qualification
 does not certify the backend used by any existing terminal.
 """
+import hashlib
 import re
+import tarfile
 
 import contract
 import maintain as base
 
 REQUIREMENT = "personal-codex-preservation/v3"
+OFFICIAL_ARCHIVE = "codex-package-x86_64-pc-windows-msvc.tar.gz"
 CASES = {"legacy-direct", "legacy-nested", "paginated-direct", "paginated-nested"}
 COMPONENTS = {
     ("codex-core", "todo_continuity"): 4,
@@ -52,6 +55,59 @@ def cases(rows, label):
     mapped = {row.get("case"): row for row in rows if isinstance(row, dict)}
     require(set(mapped) == CASES, label + " cases missing or duplicated")
     return mapped
+
+
+def producer_kind(record):
+    """Only a pinned local producer or an authenticated remote run may claim provenance."""
+    producer = record.get("producer")
+    if producer is None:
+        run_id = record.get("run_id")
+        require(run_id is not None and str(run_id).isdigit(), "remote build has no authenticated run")
+        return "remote"
+    require(isinstance(producer, dict) and producer.get("kind") == "local"
+            and isinstance(producer.get("request_sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", producer["request_sha256"])
+            and isinstance(producer.get("build_id"), str) and re.fullmatch(r"[0-9a-f]{32}", producer["build_id"])
+            and record.get("run_id") is None, "unknown or inconsistent build producer")
+    return "local"
+
+
+def archive_executable_sha256(archive):
+    """Hash the unique regular bin/codex.exe member of an official package archive."""
+    try:
+        with tarfile.open(archive, "r:gz") as bundle:
+            members = [m for m in bundle.getmembers()
+                       if m.name.removeprefix("./") == "bin/codex.exe"]
+            require(len(members) == 1 and members[0].isreg(), "official archive executable is missing or ambiguous")
+            digest = hashlib.sha256()
+            with bundle.extractfile(members[0]) as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            return digest.hexdigest()
+    except (OSError, tarfile.TarError) as error:
+        raise ValueError("continuity evidence: unreadable official archive " + str(archive)) from error
+
+
+def verify_stock_peers(directory, record, provenance, peers):
+    """Require the candidate's full peer matrix; derive stock identities from anchored official archives."""
+    target = base.read_json(contract.ROOT / "maintenance/todo-visible/target.json")
+    newer = record.get("upstream_version") != target["upstream_version"]
+    expected = {"custom", "stock", "current-stock"} if newer else {"custom", "stock"}
+    require(set(peers) == expected, "runtime peer roles differ from the candidate's required matrix")
+    anchors = {"stock": ("historical-stock-inputs" if newer else "stock-inputs",
+                         record.get("historical_stock_inputs", {}).get("archive_sha256"))}
+    if newer:
+        anchors["current-stock"] = ("stock-inputs", provenance.get("official_inputs", {}).get("archive_sha256"))
+    for role, (folder, anchored) in anchors.items():
+        archive = directory / folder / OFFICIAL_ARCHIVE
+        require(isinstance(anchored, str) and re.fullmatch(r"[0-9a-f]{64}", anchored),
+                "missing anchored official archive digest for " + role)
+        try:
+            require(base.sha256(archive) == anchored, "official archive differs from its anchor: " + role)
+        except OSError as error:
+            raise ValueError("continuity evidence: unavailable official archive for " + role) from error
+        require(archive_executable_sha256(archive) == peers[role],
+                "runtime peer is not the anchored official executable: " + role)
 
 
 def verify_probe(directory, relative, entry, backend, probe, control_commit, capture=False):
@@ -142,24 +198,34 @@ def verify(directory, record):
                  "control_commit", "gate_inputs", "ownership_inputs", "package_kind", "controls", "native_feature",
                  "continuity_components", "personal_inventory_sha256", "inventory_coverage_sha256",
                  "packaged_cold_sha256", "stock_backend_control", "historical_stock_inputs", "provenance_sha256",
-                 "installer_ownership_boundary_qualified", "files", "probes", "licenses", "run_id"):
+                 "installer_ownership_boundary_qualified", "files", "probes", "licenses", "run_id", "producer"):
         require(build.get(name) == record.get(name), "local bundle changed remote evidence: " + name)
     require(all(record["logs"].get(name) == entry for name, entry in build.get("logs", {}).items()),
             "local bundle changed original logs")
     acquisition = bound_json(directory, "build-acquisition.json", record.get("build_acquisition_sha256"))
-    require(acquisition.get("control_commit") == record["control_commit"]
-            and int(acquisition.get("run_id", -1)) == int(record["run_id"])
-            and isinstance(acquisition.get("artifact_sha256"), str)
-            and re.fullmatch(r"[0-9a-f]{64}", acquisition["artifact_sha256"]),
-            "authenticated build acquisition differs")
+    require(acquisition.get("control_commit") == record["control_commit"], "build acquisition revision differs")
+    if producer_kind(record) == "local":
+        request = bound_json(directory, "local-build-request.json", record["producer"].get("request_sha256"))
+        require(acquisition.get("kind") == "local-build"
+                and acquisition.get("request_sha256") == record["producer"]["request_sha256"]
+                and acquisition.get("build_manifest_sha256") == record["build_manifest_sha256"]
+                and request.get("control_commit") == record["control_commit"]
+                and request.get("build_id") == record["producer"].get("build_id")
+                and request.get("gate_inputs") == record["gate_inputs"]
+                and record.get("run_id") is None, "local build acquisition differs")
+    else:
+        require(int(acquisition.get("run_id", -1)) == int(record["run_id"])
+                and isinstance(acquisition.get("artifact_sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", acquisition["artifact_sha256"]),
+                "authenticated remote acquisition differs")
     runtime = bound_json(directory, "runtime-comparison.json", record.get("runtime_comparison_sha256"))
     require(runtime.get("schema") == 1 and runtime.get("kind") == "packaged-stock-custom-runtime-comparison"
             and runtime.get("connected_render_qualified") is True, "runtime comparison incomplete")
     peers = runtime.get("executables", {})
-    require(set(peers) in ({"custom", "stock"}, {"custom", "stock", "current-stock"})
-            and peers.get("custom") == binaries["bin/codex.exe"]
+    require(peers.get("custom") == binaries["bin/codex.exe"]
             and all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) for value in peers.values()),
             "runtime peer inventory differs")
+    verify_stock_peers(directory, record, base.read_json(directory / "build-provenance.json"), peers)
     probe = record["probes"]["connected-check.exe"]["sha256"]
     for name, row in cases(runtime.get("cases"), "runtime comparison").items():
         require(row.get("canonical_retained") is True and row.get("custom_context_reentry") is True
