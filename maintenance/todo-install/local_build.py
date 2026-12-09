@@ -215,8 +215,10 @@ def start(root, cache, version, jobs, base_dir=DEFAULT_BASE):
     root.mkdir(parents=True, exist_ok=False)
     cache.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
-    env.update({"RUSTUP_TOOLCHAIN": TOOLCHAIN, "CARGO_HOME": str(cache / "cargo"),
-                "CARGO_TARGET_DIR": str(cache / "target"), "TEMP": str(cache / "tmp"),
+    # Short cargo folders, as in the hosted workflow: cmake-built native crates
+    # create deep paths under the target directory.
+    env.update({"RUSTUP_TOOLCHAIN": TOOLCHAIN, "CARGO_HOME": str(cache / "h"),
+                "CARGO_TARGET_DIR": str(cache / "t"), "TEMP": str(cache / "tmp"),
                 "TMP": str(cache / "tmp"), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"})
     (cache / "tmp").mkdir(exist_ok=True)
     compiler = subprocess.run(["rustc", "-vV"], env=env, check=True, capture_output=True,
@@ -226,7 +228,10 @@ def start(root, cache, version, jobs, base_dir=DEFAULT_BASE):
     export = root / "msvc-environment.txt"
     env["GITHUB_ENV"] = str(export)
     setup = ROOT / ".github/actions/setup-msvc-env/setup-msvc-env.ps1"
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", str(setup),
+    # Windows PowerShell's default client policy refuses scripts; bypass for this
+    # process only, for this committed, clean-checked script.
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", str(setup),
                     "-Target", "x86_64-pc-windows-msvc"], env=env, check=True, timeout=180)
     for line in export.read_text(encoding="utf-8-sig").splitlines():
         name, value = line.split("=", 1)

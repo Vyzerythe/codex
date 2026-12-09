@@ -186,7 +186,7 @@ def build(args):
             raise ValueError("a local build requires the producer's pinned request digest")
         local_request = verify_request(args.local_request, args.local_request_sha256, control_commit)
         if (Path(local_request["output"]).resolve() != output or local_request["version"] != version
-                or (Path(local_request["cache"]) / "target").resolve()
+                or (Path(local_request["cache"]) / "t").resolve()
                 != Path(os.environ.get("CARGO_TARGET_DIR") or ".").resolve()):
             raise ValueError("local build output, cache or version differs from its pinned request")
         clean_source()
@@ -218,7 +218,8 @@ def build(args):
     shutil.copyfile(ROOT / "codex-rs/tui/src/chatwidget/tests/maintained_pair_check.rs", pair_fixture)
     lock = normalize_workspace_lock(source)
     shutil.copyfile(source / "codex-rs/Cargo.lock", artifact / "effective-Cargo.lock")
-    run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", CONTROL / "check-installer-boundary.ps1",
+    run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-File", CONTROL / "check-installer-boundary.ps1",
          "-Installer", source / "scripts/install/install.ps1", "-Fixture", output / "installer-boundary"],
         ROOT, logs / "installer-boundary.log")
     expected = read_json(CONTROL / "scenarios.json")
