@@ -110,10 +110,11 @@ class CargoHome(unittest.TestCase):
         self.assertEqual(self.confine(Path(r"D:\c")), Path(r"D:\c"))
 
     def test_budget_boundary_is_exact(self):
-        # 12 characters fit (12 + 48 + 199 = 259); 13 do not.
-        self.assertEqual(len(str(self.confine(Path("D:\\" + "a" * 9)))), 12)
-        with self.assertRaisesRegex(ValueError, "exceeds 12"):
-            self.confine(Path("D:\\" + "a" * 10))
+        # Measured on the real checkout: cargo home D:\c gives a 53-character prefix
+        # (4 + 49) and the deepest file is 199, so 11 + 49 + 199 = 259 fits; 12 does not.
+        self.assertEqual(len(str(self.confine(Path("D:\\" + "a" * 8)))), 11)
+        with self.assertRaisesRegex(ValueError, "exceeds 11"):
+            self.confine(Path("D:\\" + "a" * 9))
         with self.assertRaisesRegex(ValueError, "exceeds"):
             self.confine(Path(r"D:\codex-builds\h"))
 

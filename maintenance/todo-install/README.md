@@ -142,9 +142,9 @@ Codex home. The candidate source lands at `<root>\build\source\`; that prefix,
 separator included, must stay at or under 66 characters so the longest tracked
 upstream path fits Windows' path limit. Cargo's download cache is the one
 exception to the build base: cargo checks git dependencies out with libgit2,
-which enforces the legacy path limit, and rusty_v8's deepest submodule file needs
-cargo home + 48 + 199 characters, so the cargo home may use at most 12
-characters. It defaults to `D:\c` (the hosted workflow's own cargo home, chosen by
+which enforces the legacy 259-character path limit, and rusty_v8's deepest
+checked-out file needs cargo home + 49 + 199 characters, so the cargo home may
+use at most 11 characters. It defaults to `D:\c` (the hosted workflow's own cargo home, chosen by
 the director) and must not overlap the build output, cache, this checkout or
 the Codex home. The build runs at below-normal priority
 and is stopped, with its log retained, if free space under the cache falls

@@ -29,12 +29,14 @@ DEFAULT_BASE = Path(r"D:\codex-builds")
 # 193 characters, so the source prefix (trailing separator included) may use 66.
 MAX_SOURCE_PREFIX = 66
 # Cargo checks git dependencies out with libgit2, which enforces the legacy path
-# limit. rusty_v8's checkout is <cargo home>\git\checkouts\rusty_v8-<16 hex>\<7 hex>\
-# (cargo home + 48 characters) and its deepest submodule file adds 199, so the cargo
-# home may use at most 12 characters. The director chose D:\c (2026-12-09), the
-# hosted workflow's own cargo home; compiled output stays under DEFAULT_BASE.
+# limit (259 characters). rusty_v8's checkout prefix is
+# <cargo home>\git\checkouts\rusty_v8-<16 hex>\<7 hex>\ (cargo home + 49 characters,
+# trailing separator included) and its deepest file, measured over the complete
+# checkout with submodules, adds 199, so the cargo home may use at most 11 characters.
+# The director chose D:\c (2026-12-09), the hosted workflow's own cargo home;
+# compiled output stays under DEFAULT_BASE.
 DEFAULT_CARGO_HOME = Path(r"D:\c")
-MAX_CARGO_HOME = 12
+MAX_CARGO_HOME = 11
 MIN_FREE_BYTES = 10 * 1024 ** 3
 MAX_JOBS = 32
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
