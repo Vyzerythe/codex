@@ -28,12 +28,20 @@ DEFAULT_BASE = Path(r"D:\codex-builds")
 # Windows MAX_PATH leaves 259 usable characters; the longest tracked source path is
 # 193 characters, so the source prefix (trailing separator included) may use 66.
 MAX_SOURCE_PREFIX = 66
+# Cargo checks git dependencies out with libgit2, which enforces the legacy path
+# limit. rusty_v8's checkout is <cargo home>\git\checkouts\rusty_v8-<16 hex>\<7 hex>\
+# (cargo home + 48 characters) and its deepest submodule file adds 199, so the cargo
+# home may use at most 12 characters. The director chose D:\c (2026-12-09), the
+# hosted workflow's own cargo home; compiled output stays under DEFAULT_BASE.
+DEFAULT_CARGO_HOME = Path(r"D:\c")
+MAX_CARGO_HOME = 12
 MIN_FREE_BYTES = 10 * 1024 ** 3
 MAX_JOBS = 32
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 REQUEST_FIELDS = {"schema", "kind", "build_id", "control_commit", "version", "upstream_commit",
                   "gate_inputs", "ownership_inputs", "controller_sha256", "compiler",
-                  "msvc_setup_sha256", "output", "cache", "jobs", "started_at_ns", "free_bytes"}
+                  "msvc_setup_sha256", "output", "cache", "cargo_home", "jobs", "started_at_ns",
+                  "free_bytes"}
 
 
 def clean_source():
@@ -60,7 +68,9 @@ def verify_request(path, expected_sha256, commit):
             or not re.fullmatch(r"[0-9a-f]{40}", row.get("upstream_commit", ""))
             or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", row.get("version", ""))
             or not valid_jobs(row.get("jobs"))
-            or not all(isinstance(row.get(k), str) and Path(row[k]).is_absolute() for k in ("output", "cache"))
+            or not all(isinstance(row.get(k), str) and Path(row[k]).is_absolute()
+                       for k in ("output", "cache", "cargo_home"))
+            or len(row["cargo_home"]) > MAX_CARGO_HOME
             or row.get("gate_inputs") != contract.gate_inputs()
             or row.get("ownership_inputs") != contract.ownership_inputs()):
         raise ValueError("local build request does not match accepted source and gates")
@@ -113,6 +123,21 @@ def confine(root, cache, base_dir=DEFAULT_BASE, source=ROOT, home=None):
     if len(os.fsencode(root / "s" / ("x" * 12 + ".sock"))) >= 104:
         raise ValueError("choose a shorter local build path for native qualification sockets")
     return root, cache
+
+
+def confine_cargo_home(cargo_home, root, cache, source=ROOT, home=None):
+    """The short cargo home must fit the checkout budget, sit behind no link and overlap nothing owned."""
+    home = Path(home or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    cargo_home = Path(os.path.abspath(cargo_home))
+    if len(str(cargo_home)) > MAX_CARGO_HOME:
+        raise ValueError(f"cargo home exceeds {MAX_CARGO_HOME} characters; git dependency checkouts would not fit")
+    if _redirected_between(cargo_home, cargo_home.anchor):
+        raise ValueError("cargo home is behind a redirected path")
+    for label, other in (("build output", root), ("build cache", cache), ("source checkout", source),
+                         ("Codex home", home)):
+        if _key(cargo_home).is_relative_to(_key(other)) or _key(other).is_relative_to(_key(cargo_home)):
+            raise ValueError(f"cargo home must not overlap the {label}")
+    return cargo_home
 
 
 def _kill_tree(process):
@@ -203,21 +228,23 @@ def qualify_root(root, request_sha256):
     return result
 
 
-def start(root, cache, version, jobs, base_dir=DEFAULT_BASE):
+def start(root, cache, version, jobs, base_dir=DEFAULT_BASE, cargo_home=DEFAULT_CARGO_HOME):
     require_normal_user()
     if not valid_jobs(jobs):
         raise ValueError(f"compile job count must be between 1 and {MAX_JOBS}")
     clean_source()
     root, cache = confine(root, cache, base_dir)
+    cargo_home = confine_cargo_home(cargo_home, root, cache)
     free = shutil.disk_usage(base_dir).free
     if free < MIN_FREE_BYTES:
         raise ValueError("free space is already below the build floor")
     root.mkdir(parents=True, exist_ok=False)
     cache.mkdir(parents=True, exist_ok=True)
+    cargo_home.mkdir(exist_ok=True)
     env = os.environ.copy()
-    # Short cargo folders, as in the hosted workflow: cmake-built native crates
-    # create deep paths under the target directory.
-    env.update({"RUSTUP_TOOLCHAIN": TOOLCHAIN, "CARGO_HOME": str(cache / "h"),
+    # Short target folder, as in the hosted workflow: cmake-built native crates
+    # create deep paths under it.
+    env.update({"RUSTUP_TOOLCHAIN": TOOLCHAIN, "CARGO_HOME": str(cargo_home),
                 "CARGO_TARGET_DIR": str(cache / "t"), "TEMP": str(cache / "tmp"),
                 "TMP": str(cache / "tmp"), "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"})
     (cache / "tmp").mkdir(exist_ok=True)
@@ -254,7 +281,7 @@ def start(root, cache, version, jobs, base_dir=DEFAULT_BASE):
         "ownership_inputs": contract.ownership_inputs(),
         "controller_sha256": frozen["controller_sha256"], "compiler": compiler,
         "msvc_setup_sha256": base.sha256(setup), "output": str(root / "build"), "cache": str(cache),
-        "jobs": jobs, "started_at_ns": time.time_ns(), "free_bytes": free})
+        "cargo_home": str(cargo_home), "jobs": jobs, "started_at_ns": time.time_ns(), "free_bytes": free})
     request_sha256 = base.sha256(root / "request.json")
     print(json.dumps({"request_sha256": request_sha256, "root": str(root),
                       "build_log": str(root / "build.log"), "selected": False}), flush=True)
@@ -268,7 +295,8 @@ def start(root, cache, version, jobs, base_dir=DEFAULT_BASE):
         base.new_json(root / "producer-record.json", {
             "request_sha256": request_sha256, "build_seconds": round(time.monotonic() - started, 1),
             "free_bytes_before": free, "free_bytes_after": shutil.disk_usage(base_dir).free,
-            "output_bytes": tree_bytes(root), "cache_bytes": tree_bytes(cache), "jobs": jobs})
+            "output_bytes": tree_bytes(root), "cache_bytes": tree_bytes(cache),
+            "cargo_home_bytes": tree_bytes(cargo_home), "jobs": jobs})
     if controller.git(ROOT, "rev-parse", "HEAD").decode().strip() != commit:
         raise ValueError("source revision changed during local compilation")
     clean_source()
@@ -283,12 +311,14 @@ def main():
     build.add_argument("--cache", type=Path, required=True)
     build.add_argument("--version")
     build.add_argument("--jobs", type=int, required=True)
+    build.add_argument("--cargo-home", type=Path, default=DEFAULT_CARGO_HOME)
     qualify = commands.add_parser("qualify", help="retry runtime qualification in a new attempt directory")
     qualify.add_argument("--root", type=Path, required=True)
     qualify.add_argument("--request-sha256", required=True)
     args = parser.parse_args()
     require_normal_user()
-    result = (start(args.root, args.cache, args.version, args.jobs) if args.operation == "start"
+    result = (start(args.root, args.cache, args.version, args.jobs, cargo_home=args.cargo_home)
+              if args.operation == "start"
               else qualify_root(args.root.resolve(strict=True), args.request_sha256))
     print(json.dumps(result, indent=2))
 

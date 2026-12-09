@@ -98,6 +98,31 @@ class Confinement(unittest.TestCase):
             self.confine(self.base / "x", self.base / "cache")
 
 
+class CargoHome(unittest.TestCase):
+    def setUp(self):
+        self.t = scratch()
+
+    def confine(self, cargo_home):
+        return local_build.confine_cargo_home(cargo_home, self.t / "root", self.t / "cache",
+                                              self.t / "src", self.t / "home")
+
+    def test_chosen_short_cargo_home_is_accepted(self):
+        self.assertEqual(self.confine(Path(r"D:\c")), Path(r"D:\c"))
+
+    def test_budget_boundary_is_exact(self):
+        # 12 characters fit (12 + 48 + 199 = 259); 13 do not.
+        self.assertEqual(len(str(self.confine(Path("D:\\" + "a" * 9)))), 12)
+        with self.assertRaisesRegex(ValueError, "exceeds 12"):
+            self.confine(Path("D:\\" + "a" * 10))
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            self.confine(Path(r"D:\codex-builds\h"))
+
+    def test_cargo_home_containing_owned_folders_is_refused(self):
+        drive = Path(self.t.anchor)
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            self.confine(drive)
+
+
 class SourcePrefix(unittest.TestCase):
     def test_prefix_budget_boundary_is_exact(self):
         # root + "\build\source" + trailing separator: 3 + n + 13 + 1 characters.
@@ -115,7 +140,7 @@ class Request(unittest.TestCase):
                     "gate_inputs": contract.gate_inputs(), "ownership_inputs": contract.ownership_inputs(),
                     "controller_sha256": "d" * 64, "compiler": "rustc 1.99.1", "msvc_setup_sha256": "e" * 64,
                     "output": r"D:\codex-builds\r\x\build", "cache": r"D:\codex-builds\cache",
-                    "jobs": 8, "started_at_ns": 1, "free_bytes": 1}
+                    "cargo_home": r"D:\c", "jobs": 8, "started_at_ns": 1, "free_bytes": 1}
 
     def write(self, row):
         path = self.t / (uuid.uuid4().hex + ".json")
@@ -141,6 +166,7 @@ class Request(unittest.TestCase):
     def test_inconsistent_requests_are_refused(self):
         changes = [{"control_commit": "f" * 40}, {"upstream_commit": "short"}, {"jobs": 0},
                    {"jobs": 33}, {"jobs": True}, {"output": "relative\\build"}, {"kind": "remote"},
+                   {"cargo_home": r"D:\codex-builds\h"}, {"cargo_home": "c"},
                    {"gate_inputs": {**self.row["gate_inputs"], "builder": "0" * 64}},
                    {"unexpected": 1}]
         for change in changes:

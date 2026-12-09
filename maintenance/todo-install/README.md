@@ -127,7 +127,7 @@ producer runs the same `build.py` gates and the same runtime qualification on
 this machine, under a normal non-elevated user token, and selects nothing:
 
 ```powershell
-py -B maintenance/todo-install/local_build.py start --root D:\codex-builds\r\<8-hex> --cache D:\codex-builds\cache --jobs <n> [--version <exact-version>]
+py -B maintenance/todo-install/local_build.py start --root D:\codex-builds\r\<8-hex> --cache D:\codex-builds\c --jobs <n> [--version <exact-version>] [--cargo-home D:\c]
 py -B maintenance/todo-install/local_build.py qualify --root D:\codex-builds\r\<8-hex> --request-sha256 <printed-digest>
 ```
 
@@ -140,7 +140,13 @@ upstream commit. Output and cache must be new/inside `D:\codex-builds`, not
 behind a link, not inside each other, and not overlapping this checkout or the
 Codex home. The candidate source lands at `<root>\build\source\`; that prefix,
 separator included, must stay at or under 66 characters so the longest tracked
-upstream path fits Windows' path limit. The build runs at below-normal priority
+upstream path fits Windows' path limit. Cargo's download cache is the one
+exception to the build base: cargo checks git dependencies out with libgit2,
+which enforces the legacy path limit, and rusty_v8's deepest submodule file needs
+cargo home + 48 + 199 characters, so the cargo home may use at most 12
+characters. It defaults to `D:\c` (the hosted workflow's own cargo home, chosen by
+the director) and must not overlap the build output, cache, this checkout or
+the Codex home. The build runs at below-normal priority
 and is stopped, with its log retained, if free space under the cache falls
 below 10 GiB. `producer-record.json` records elapsed time, storage and job count;
 `build-provenance.json` records each phase's time.
