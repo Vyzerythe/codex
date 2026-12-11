@@ -29,23 +29,45 @@ jobs:
         with:
           fetch-depth: 20
 
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Resolve upstream version and fetch upstream release tag
         id: meta
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $ver = python -B -c "import tomllib; print(tomllib.load(open('codex-rs/Cargo.toml', 'rb'))['workspace']['package']['version'])"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to parse codex-rs/Cargo.toml (exit $LASTEXITCODE)" }
           $ver = $ver.Trim()
           if (-not $ver) { throw "Could not resolve workspace version from codex-rs/Cargo.toml" }
           $tag = "rust-v$ver"
           git fetch --depth=1 https://github.com/openai/codex.git "refs/tags/${tag}:refs/tags/${tag}"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to fetch upstream tag $tag (exit $LASTEXITCODE)" }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Enforce codex-rs/tui-only boundary guard (before lock normalization)
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           python -B maintenance/display-only/test_package.py -v
+          if ($LASTEXITCODE -ne 0) { throw "test_package.py failed (exit $LASTEXITCODE)" }
           python -B maintenance/display-only/package.py check-boundary --repo . --base "${{ steps.meta.outputs.tag }}"
+          if ($LASTEXITCODE -ne 0) { throw "check-boundary failed (exit $LASTEXITCODE)" }
+
+      - name: Prefetch and verify official same-version Windows package (authenticated)
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B maintenance/display-only/package.py fetch-official `
+            --version "${{ steps.meta.outputs.version }}" `
+            --output "$env:RUNNER_TEMP\official-pkg"
+          if ($LASTEXITCODE -ne 0) { throw "fetch-official failed (exit $LASTEXITCODE)" }
 
       - name: Setup MSVC developer environment
         uses: ./.github/actions/setup-msvc-env
@@ -59,11 +81,15 @@ jobs:
 
       - name: Normalize local workspace versions in Cargo.lock
         shell: pwsh
-        run: python -B maintenance/display-only/package.py normalize-lock --repo .
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B maintenance/display-only/package.py normalize-lock --repo .
+          if ($LASTEXITCODE -ne 0) { throw "normalize-lock failed (exit $LASTEXITCODE)" }
 
       - name: Run codex-tui display qualification tests (positive + negative control)
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\logs" | Out-Null
 
           function Invoke-TuiCheck {
@@ -72,6 +98,7 @@ jobs:
             if ($Uncollapsed) { $env:TODO_VISIBILITY_CONTROL_UNCOLLAPSED = "1" } else { Remove-Item Env:TODO_VISIBILITY_CONTROL_UNCOLLAPSED -ErrorAction SilentlyContinue }
             Push-Location codex-rs
             try {
+              $PSNativeCommandUseErrorActionPreference = $false
               & cargo test --release --locked -p codex-tui --lib -j 2 $Filter -- --test-threads=1 *>&1 | Tee-Object -FilePath $log
               $rc = $LASTEXITCODE
             } finally {
@@ -79,6 +106,9 @@ jobs:
               Remove-Item Env:TODO_VISIBILITY_CONTROL_UNCOLLAPSED -ErrorAction SilentlyContinue
             }
             python -B maintenance/display-only/package.py check-test-output --kind $Kind --exit-code $rc --log $log
+            if ($LASTEXITCODE -ne 0) {
+              throw "check-test-output ($Kind) failed (exit $LASTEXITCODE; cargo exit $rc)"
+            }
           }
 
           Invoke-TuiCheck -Kind todo-positive -Filter "todo_visibility_" -Uncollapsed $false
@@ -89,9 +119,11 @@ jobs:
       - name: Build codex-cli release binary
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           Push-Location codex-rs
           try {
             cargo build --release --locked -p codex-cli --bin codex -j 2
+            if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit $LASTEXITCODE)" }
           } finally {
             Pop-Location
           }
@@ -99,11 +131,14 @@ jobs:
       - name: Assemble official same-version package with custom codex.exe
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           python -B maintenance/display-only/package.py assemble `
             --version "${{ steps.meta.outputs.version }}" `
             --commit "${{ github.sha }}" `
             --binary "codex-rs/target/release/codex.exe" `
+            --official-dir "$env:RUNNER_TEMP\official-pkg\official" `
             --output "$env:RUNNER_TEMP\display-only-out"
+          if ($LASTEXITCODE -ne 0) { throw "assemble failed (exit $LASTEXITCODE)" }
 
       - name: Upload display-only Windows package artifact
         uses: actions/upload-artifact@v4

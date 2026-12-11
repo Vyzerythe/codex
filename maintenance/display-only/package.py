@@ -135,15 +135,26 @@ def check_test_output(kind: str, exit_code: int, text: str) -> dict:
     raise ValueError(f"unknown check kind: {kind}")
 
 
-def _fetch(url: str, dest: Path) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "codex-display-only-build"})
+def _fetch(url: str, dest: Path, *, auth_token: str | None = None) -> None:
+    headers = {"User-Agent": "codex-display-only-build"}
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
+        headers["Accept"] = "application/vnd.github+json"
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=180) as resp, dest.open("wb") as out:
         shutil.copyfileobj(resp, out)
 
 
 def fetch_official_package(version: str, work_dir: Path) -> tuple[Path, dict]:
+    work_dir = work_dir.resolve()
+    work_dir.mkdir(parents=True, exist_ok=True)
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or None
     release_json = work_dir / "upstream-release.json"
-    _fetch(f"https://api.github.com/repos/openai/codex/releases/tags/rust-v{version}", release_json)
+    _fetch(
+        f"https://api.github.com/repos/openai/codex/releases/tags/rust-v{version}",
+        release_json,
+        auth_token=token,
+    )
     release = json.loads(release_json.read_text(encoding="utf-8"))
     if release.get("tag_name") != f"rust-v{version}":
         raise ValueError(f"unexpected upstream tag: {release.get('tag_name')}")
@@ -151,7 +162,10 @@ def fetch_official_package(version: str, work_dir: Path) -> tuple[Path, dict]:
     archive = f"codex-package-{TARGET}.tar.gz"
     sums = "codex-package_SHA256SUMS"
     for name in (sums, archive):
+        if name not in assets:
+            raise ValueError(f"missing expected upstream release asset: {name}")
         asset = assets[name]
+        # Public release asset URLs redirect to blob storage; omit API auth headers on asset downloads.
         _fetch(asset["browser_download_url"] + f"?cache_bust={time.time_ns()}", work_dir / name)
         digest = asset.get("digest", "")
         if digest.startswith("sha256:") and sha256_file(work_dir / name) != digest[7:]:
@@ -165,10 +179,19 @@ def fetch_official_package(version: str, work_dir: Path) -> tuple[Path, dict]:
     if archive_sha != rows.get(archive):
         raise ValueError(f"SHA256SUMS mismatch for {archive}")
     extracted = work_dir / "official"
+    if extracted.exists():
+        shutil.rmtree(extracted)
     extracted.mkdir(parents=True, exist_ok=True)
     with tarfile.open(work_dir / archive) as tf:
         tf.extractall(extracted, filter="data")
-    return extracted, {"archive_sha256": archive_sha, "checksum_manifest_sha256": sha256_file(work_dir / sums)}
+    integrity = {
+        "version": version,
+        "archive_sha256": archive_sha,
+        "checksum_manifest_sha256": sha256_file(work_dir / sums),
+        "authenticated_api": bool(token),
+    }
+    (work_dir / "official-integrity.json").write_text(json.dumps(integrity, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return extracted, integrity
 
 
 def assemble_package(
@@ -188,7 +211,12 @@ def assemble_package(
     if official_dir is None:
         official_dir, upstream_integrity = fetch_official_package(version, output_dir / "upstream")
     else:
-        upstream_integrity = {"local_official_dir": str(official_dir)}
+        integrity_file = official_dir.parent / "official-integrity.json"
+        if integrity_file.is_file():
+            upstream_integrity = json.loads(integrity_file.read_text(encoding="utf-8"))
+            upstream_integrity["local_official_dir"] = str(official_dir)
+        else:
+            upstream_integrity = {"local_official_dir": str(official_dir)}
 
     short_sha = commit[:12]
     pkg_version = f"{version}+display-only.{short_sha}"
@@ -215,10 +243,11 @@ def assemble_package(
     voice_reconciled = False
     if voice_manifest.is_file():
         vm = json.loads(voice_manifest.read_text(encoding="utf-8"))
-        if isinstance(vm.get("sha256"), dict) and "bin/codex.exe" in vm["sha256"]:
-            vm["sha256"]["bin/codex.exe"] = new_cli_sha
-            voice_manifest.write_text(json.dumps(vm, indent=2) + "\n", encoding="utf-8", newline="\n")
-            voice_reconciled = True
+        if not (isinstance(vm, dict) and isinstance(vm.get("sha256"), dict) and "bin/codex.exe" in vm["sha256"]):
+            raise ValueError(f"unexpected voice/manifest.json shape (missing sha256['bin/codex.exe']): {voice_manifest}")
+        vm["sha256"]["bin/codex.exe"] = new_cli_sha
+        voice_manifest.write_text(json.dumps(vm, indent=2) + "\n", encoding="utf-8", newline="\n")
+        voice_reconciled = True
 
     if not skip_smoke:
         proc = subprocess.run([str(stock_cli), "--version"], capture_output=True, text=True, encoding="utf-8", check=True)
@@ -264,6 +293,10 @@ def main(argv=None) -> int:
     p_t.add_argument("--exit-code", type=int, required=True)
     p_t.add_argument("--log", type=Path, required=True)
 
+    p_f = sub.add_parser("fetch-official")
+    p_f.add_argument("--version", required=True)
+    p_f.add_argument("--output", type=Path, required=True)
+
     p_a = sub.add_parser("assemble")
     p_a.add_argument("--version", required=True)
     p_a.add_argument("--commit", required=True)
@@ -281,6 +314,9 @@ def main(argv=None) -> int:
     elif a.cmd == "check-test-output":
         res = check_test_output(a.kind, a.exit_code, a.log.read_text(encoding="utf-8", errors="replace"))
         print(json.dumps(res, indent=2))
+    elif a.cmd == "fetch-official":
+        extracted, integrity = fetch_official_package(a.version, a.output.resolve())
+        print(json.dumps({"official_dir": str(extracted), "integrity": integrity}, indent=2))
     elif a.cmd == "assemble":
         res = assemble_package(
             version=a.version, commit=a.commit, binary=a.binary.resolve(),

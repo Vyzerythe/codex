@@ -83,6 +83,49 @@ class AssembleAndBoundary(unittest.TestCase):
             self.assertTrue(receipt["voiceManifestReconciled"])
             self.assertTrue((root / "out" / receipt["archiveName"]).is_file())
 
+    def test_assemble_fails_closed_on_unrecognized_voice_manifest_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            official = root / "official"
+            (official / "bin").mkdir(parents=True)
+            (official / "codex-resources" / "voice").mkdir(parents=True)
+            (official / "bin" / "codex.exe").write_bytes(b"stock")
+            (official / "codex-package.json").write_text(
+                json.dumps({"version": "0.177.1", "entrypoint": "bin/codex.exe"}), encoding="utf-8",
+            )
+            (official / "codex-resources" / "voice" / "manifest.json").write_text(
+                json.dumps({"schemaVersion": 2, "files": {}}), encoding="utf-8",
+            )
+            custom_cli = root / "custom-codex.exe"
+            custom_cli.write_bytes(b"custom")
+            with self.assertRaises(ValueError):
+                pkg.assemble_package(
+                    version="0.177.1", commit="abcdef1234567890", binary=custom_cli,
+                    output_dir=root / "out", official_dir=official, skip_smoke=True,
+                )
+
+    def test_assemble_loads_prefetched_official_integrity_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            official = root / "official"
+            (official / "bin").mkdir(parents=True)
+            (official / "bin" / "codex.exe").write_bytes(b"stock")
+            (official / "codex-package.json").write_text(
+                json.dumps({"version": "0.177.1", "entrypoint": "bin/codex.exe"}), encoding="utf-8",
+            )
+            (root / "official-integrity.json").write_text(
+                json.dumps({"version": "0.177.1", "archive_sha256": "a" * 64, "authenticated_api": True}),
+                encoding="utf-8",
+            )
+            custom_cli = root / "custom-codex.exe"
+            custom_cli.write_bytes(b"custom")
+            receipt = pkg.assemble_package(
+                version="0.177.1", commit="abcdef1234567890", binary=custom_cli,
+                output_dir=root / "out", official_dir=official, skip_smoke=True,
+            )
+            self.assertEqual(receipt["upstreamIntegrity"]["archive_sha256"], "a" * 64)
+            self.assertTrue(receipt["upstreamIntegrity"]["authenticated_api"])
+
     def test_boundary_guard_fails_closed_on_non_tui_change_and_passes_on_tui_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
