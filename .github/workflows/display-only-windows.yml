@@ -1,0 +1,116 @@
+name: Display-Only Windows CLI
+
+on:
+  push:
+    branches:
+      - "display-only/*"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      LIBSQLITE3_FLAGS: SQLITE_DISABLE_INTRINSIC
+      STABLE_GIT_COMMIT: ${{ github.sha }}
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_INCREMENTAL: "0"
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      CARGO_TERM_COLOR: never
+
+    steps:
+      - name: Checkout display-only branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Resolve upstream version and fetch upstream release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $ver = python -B -c "import tomllib; print(tomllib.load(open('codex-rs/Cargo.toml', 'rb'))['workspace']['package']['version'])"
+          $ver = $ver.Trim()
+          if (-not $ver) { throw "Could not resolve workspace version from codex-rs/Cargo.toml" }
+          $tag = "rust-v$ver"
+          git fetch --depth=1 https://github.com/openai/codex.git "refs/tags/${tag}:refs/tags/${tag}"
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Enforce codex-rs/tui-only boundary guard (before lock normalization)
+        shell: pwsh
+        run: |
+          python -B maintenance/display-only/test_package.py -v
+          python -B maintenance/display-only/package.py check-boundary --repo . --base "${{ steps.meta.outputs.tag }}"
+
+      - name: Setup MSVC developer environment
+        uses: ./.github/actions/setup-msvc-env
+        with:
+          target: x86_64-pc-windows-msvc
+
+      - name: Setup pinned rusty_v8 artifacts
+        uses: ./.github/actions/setup-rusty-v8
+        with:
+          target: x86_64-pc-windows-msvc
+
+      - name: Normalize local workspace versions in Cargo.lock
+        shell: pwsh
+        run: python -B maintenance/display-only/package.py normalize-lock --repo .
+
+      - name: Run codex-tui display qualification tests (positive + negative control)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\logs" | Out-Null
+
+          function Invoke-TuiCheck {
+            param([string]$Kind, [string]$Filter, [bool]$Uncollapsed = $false)
+            $log = "$env:RUNNER_TEMP\logs\$Kind.log"
+            if ($Uncollapsed) { $env:TODO_VISIBILITY_CONTROL_UNCOLLAPSED = "1" } else { Remove-Item Env:TODO_VISIBILITY_CONTROL_UNCOLLAPSED -ErrorAction SilentlyContinue }
+            Push-Location codex-rs
+            try {
+              & cargo test --release --locked -p codex-tui --lib -j 2 $Filter -- --test-threads=1 *>&1 | Tee-Object -FilePath $log
+              $rc = $LASTEXITCODE
+            } finally {
+              Pop-Location
+              Remove-Item Env:TODO_VISIBILITY_CONTROL_UNCOLLAPSED -ErrorAction SilentlyContinue
+            }
+            python -B maintenance/display-only/package.py check-test-output --kind $Kind --exit-code $rc --log $log
+          }
+
+          Invoke-TuiCheck -Kind todo-positive -Filter "todo_visibility_" -Uncollapsed $false
+          Invoke-TuiCheck -Kind todo-negative -Filter "todo_visibility_" -Uncollapsed $true
+          Invoke-TuiCheck -Kind quiet-handoff -Filter "quiet_handoff_" -Uncollapsed $false
+          Invoke-TuiCheck -Kind quiet-audit -Filter "history_cell::hook_instructions::tests::quiet_hook_audit_" -Uncollapsed $false
+
+      - name: Build codex-cli release binary
+        shell: pwsh
+        run: |
+          Push-Location codex-rs
+          try {
+            cargo build --release --locked -p codex-cli --bin codex -j 2
+          } finally {
+            Pop-Location
+          }
+
+      - name: Assemble official same-version package with custom codex.exe
+        shell: pwsh
+        run: |
+          python -B maintenance/display-only/package.py assemble `
+            --version "${{ steps.meta.outputs.version }}" `
+            --commit "${{ github.sha }}" `
+            --binary "codex-rs/target/release/codex.exe" `
+            --output "$env:RUNNER_TEMP\display-only-out"
+
+      - name: Upload display-only Windows package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-${{ steps.meta.outputs.version }}-display-only-windows-x64
+          path: |
+            ${{ runner.temp }}\display-only-out\*.tar.gz
+            ${{ runner.temp }}\display-only-out\display-only-build.json
+            ${{ runner.temp }}\logs\*.log
+          if-no-files-found: error
