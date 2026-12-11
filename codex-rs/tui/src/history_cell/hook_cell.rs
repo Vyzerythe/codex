@@ -11,8 +11,12 @@
 //!    for exec-flush and usage-output ordering.
 //! 4. Completed runs only persist when they have user-facing output or a non-success status.
 use super::HistoryCell;
+use super::handoff_envelope::routine_handoff;
+use super::handoff_feedback::routine_summary;
+use super::hook_instructions::{AuditInstructions, audit_instructions};
 use super::plain_lines;
 use codex_ansi_escape::ansi_escape;
+use codex_app_server_protocol::HookEventName;
 use codex_app_server_protocol::HookOutputEntry;
 use codex_app_server_protocol::HookOutputEntryKind;
 use codex_app_server_protocol::HookRunStatus;
@@ -46,6 +50,7 @@ const HOOK_OUTPUT_BODY_INDENT: &str = "    ";
 struct HookRunCell {
     /// Stable protocol id used to match begin/end updates for the same hook invocation.
     id: String,
+    event_name: HookEventName,
     /// Optional hook-supplied detail shown next to the running header.
     status_message: Option<String>,
     /// Rendering lifecycle for this run.
@@ -178,11 +183,13 @@ impl HookCell {
         let now = Instant::now();
         if let Some(existing) = self.runs.iter_mut().find(|existing| existing.id == run.id) {
             existing.status_message = run.status_message;
+            existing.event_name = run.event_name;
             existing.state = HookRunState::pending(now);
             return;
         }
         self.runs.push(HookRunCell {
             id: run.id,
+            event_name: run.event_name,
             status_message: run.status_message,
             state: HookRunState::pending(now),
         });
@@ -207,12 +214,14 @@ impl HookCell {
         }
         let HookRunSummary {
             status_message,
+            event_name,
             status,
             entries,
             ..
         } = run;
         let existing = &mut self.runs[index];
         existing.status_message = status_message;
+        existing.event_name = event_name;
         existing.state = HookRunState::completed(status, entries);
         true
     }
@@ -226,6 +235,7 @@ impl HookCell {
         }
         let HookRunSummary {
             id,
+            event_name,
             status_message,
             status,
             entries,
@@ -233,6 +243,7 @@ impl HookCell {
         } = run;
         self.runs.push(HookRunCell {
             id,
+            event_name,
             status_message,
             state: HookRunState::completed(status, entries),
         });
@@ -266,6 +277,36 @@ impl HookCell {
         for run in &mut self.runs {
             run.reveal_running_after_delayed_redraw_for_test(now);
         }
+    }
+
+    fn routine_activity_id(&self) -> Option<String> {
+        let (run_id, text) = self.managed_feedback()?;
+        routine_handoff(text, run_id).map(|request| format!("hook:{run_id}:{request}"))
+    }
+
+    fn audit_instructions(&self) -> Option<AuditInstructions> {
+        let (run_id, text) = self.managed_feedback()?;
+        audit_instructions(text, run_id)
+    }
+
+    fn managed_feedback(&self) -> Option<(&str, &str)> {
+        let [run] = self.runs.as_slice() else {
+            return None;
+        };
+        let HookRunState::Completed {
+            status: HookRunStatus::Blocked,
+            entries,
+        } = &run.state
+        else {
+            return None;
+        };
+        let [entry] = entries.as_slice() else {
+            return None;
+        };
+        if run.event_name != HookEventName::Stop || entry.kind != HookOutputEntryKind::Feedback {
+            return None;
+        }
+        Some((&run.id, &entry.text))
     }
 
     /// Builds only durable completion output; active hooks use the activity summary.
@@ -343,6 +384,26 @@ impl HookCell {
 }
 
 impl HistoryCell for HookCell {
+    fn compact_hyperlink_lines(
+        &self,
+        width: u16,
+    ) -> Vec<crate::terminal_hyperlinks::HyperlinkLine> {
+        if self.routine_activity_id().is_some() {
+            routine_summary(width)
+        } else if let Some(audit) = self.audit_instructions() {
+            audit.compact_lines(width)
+        } else {
+            self.display_hyperlink_lines(width)
+        }
+    }
+
+    fn activity_ids(&self) -> Vec<String> {
+        self.routine_activity_id()
+            .or_else(|| self.audit_instructions().map(|audit| audit.id))
+            .into_iter()
+            .collect()
+    }
+
     fn display_lines(&self, _width: u16) -> Vec<Line<'static>> {
         self.output_lines()
     }
@@ -540,6 +601,55 @@ mod tests {
     use pretty_assertions::assert_eq;
     use ratatui::style::Color;
     use ratatui::style::Modifier;
+
+    #[test]
+    fn quiet_handoff_live_feedback_keeps_full_inspection_and_visible_warnings() {
+        let body = "[HANDOFF FINALIZATION]\n[HANDOFF REQUEST 0123456789abcdef01234567]\n[HANDOFF DISPLAY v1 routine full]\n\nComplete model teaching and example.\n[HANDOFF DISPLAY END v1]";
+        let feedback = HookOutputEntry {
+            kind: HookOutputEntryKind::Feedback,
+            text: body.into(),
+        };
+        let mut cell = completed_hook_cell(
+            HookEventName::Stop,
+            HookRunStatus::Blocked,
+            vec![feedback.clone()],
+        );
+        cell.runs[0].id = "stop:25:C:\\hooks\\hooks-codex.json".into();
+        let compact = cell
+            .compact_hyperlink_lines(80)
+            .iter()
+            .map(|line| line.line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(compact.contains("HANDOFF instructions"));
+        assert!(!compact.contains("Complete model teaching"));
+        assert!(
+            line_texts(&cell.raw_lines())
+                .join("\n")
+                .contains("Complete model teaching")
+        );
+        let mut warning = completed_hook_cell(
+            HookEventName::Stop,
+            HookRunStatus::Blocked,
+            vec![
+                feedback,
+                HookOutputEntry {
+                    kind: HookOutputEntryKind::Warning,
+                    text: "A real warning".into(),
+                },
+            ],
+        );
+        warning.runs[0].id = cell.runs[0].id.clone();
+        let full = warning
+            .compact_hyperlink_lines(80)
+            .iter()
+            .map(|line| line.line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(full.contains("A real warning"));
+        assert!(full.contains("Complete model teaching"));
+        assert!(warning.activity_ids().is_empty());
+    }
 
     #[test]
     fn completed_hook_system_message_uses_dim_provenance_and_hides_context() {
