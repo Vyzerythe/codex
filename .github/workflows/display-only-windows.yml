@@ -9,21 +9,24 @@ on:
 permissions:
   contents: read
 
+env:
+  TARGET: x86_64-pc-windows-msvc
+  LIBSQLITE3_FLAGS: SQLITE_DISABLE_INTRINSIC
+  STABLE_GIT_COMMIT: ${{ github.sha }}
+  CARGO_HOME: C:\c
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_LTO: "false"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_CI_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  CARGO_TERM_COLOR: never
+
 jobs:
-  build-windows:
+  qualify-tui:
+    name: Qualify codex-tui (positive + negative control)
     runs-on: windows-2022
     timeout-minutes: 180
-    env:
-      TARGET: x86_64-pc-windows-msvc
-      LIBSQLITE3_FLAGS: SQLITE_DISABLE_INTRINSIC
-      STABLE_GIT_COMMIT: ${{ github.sha }}
-      CARGO_HOME: C:\c
-      CARGO_PROFILE_RELEASE_DEBUG: "0"
-      CARGO_PROFILE_RELEASE_LTO: "false"
-      CARGO_INCREMENTAL: "0"
-      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-      CARGO_TERM_COLOR: never
-
     steps:
       - name: Checkout display-only branch
         uses: actions/checkout@v4
@@ -67,17 +70,6 @@ jobs:
           python -B maintenance/display-only/package.py check-boundary --repo . --base "${{ steps.meta.outputs.tag }}"
           if ($LASTEXITCODE -ne 0) { throw "check-boundary failed (exit $LASTEXITCODE)" }
 
-      - name: Prefetch and verify official same-version Windows package (authenticated)
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          python -B maintenance/display-only/package.py fetch-official `
-            --version "${{ steps.meta.outputs.version }}" `
-            --output "$env:RUNNER_TEMP\official-pkg"
-          if ($LASTEXITCODE -ne 0) { throw "fetch-official failed (exit $LASTEXITCODE)" }
-
       - name: Setup MSVC developer environment
         uses: ./.github/actions/setup-msvc-env
         with:
@@ -108,7 +100,7 @@ jobs:
             Push-Location codex-rs
             try {
               $PSNativeCommandUseErrorActionPreference = $false
-              & cargo test --release --locked -p codex-tui --lib -j 2 $Filter -- --test-threads=1 *>&1 | Tee-Object -FilePath $log
+              & cargo test --profile ci-test --locked -p codex-tui --lib -j 4 $Filter -- --test-threads=1 *>&1 | Tee-Object -FilePath $log
               $rc = $LASTEXITCODE
             } finally {
               Pop-Location
@@ -125,13 +117,95 @@ jobs:
           Invoke-TuiCheck -Kind quiet-handoff -Filter "quiet_handoff_" -Uncollapsed $false
           Invoke-TuiCheck -Kind quiet-audit -Filter "history_cell::hook_instructions::tests::quiet_hook_audit_" -Uncollapsed $false
 
+      - name: Upload qualification test logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: tui-qualification-logs
+          path: ${{ runner.temp }}\logs\*.log
+          if-no-files-found: error
+
+  build-cli:
+    name: Build codex-cli Windows release binary and stage package
+    runs-on: windows-2022
+    timeout-minutes: 240
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout display-only branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Enable Windows long paths and short CARGO_HOME
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config --global core.longpaths true
+          if ($LASTEXITCODE -ne 0) { throw "git config core.longpaths failed" }
+          New-Item -ItemType Directory -Force -Path "$env:CARGO_HOME" | Out-Null
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve upstream version and fetch upstream release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = python -B -c "import tomllib; print(tomllib.load(open('codex-rs/Cargo.toml', 'rb'))['workspace']['package']['version'])"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to parse codex-rs/Cargo.toml (exit $LASTEXITCODE)" }
+          $ver = $ver.Trim()
+          if (-not $ver) { throw "Could not resolve workspace version from codex-rs/Cargo.toml" }
+          $tag = "rust-v$ver"
+          git fetch --depth=1 https://github.com/openai/codex.git "refs/tags/${tag}:refs/tags/${tag}"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to fetch upstream tag $tag (exit $LASTEXITCODE)" }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Enforce codex-rs/tui-only boundary guard (before lock normalization)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B maintenance/display-only/package.py check-boundary --repo . --base "${{ steps.meta.outputs.tag }}"
+          if ($LASTEXITCODE -ne 0) { throw "check-boundary failed (exit $LASTEXITCODE)" }
+
+      - name: Prefetch and verify official same-version Windows package (authenticated)
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B maintenance/display-only/package.py fetch-official `
+            --version "${{ steps.meta.outputs.version }}" `
+            --output "$env:RUNNER_TEMP\official-pkg"
+          if ($LASTEXITCODE -ne 0) { throw "fetch-official failed (exit $LASTEXITCODE)" }
+
+      - name: Setup MSVC developer environment
+        uses: ./.github/actions/setup-msvc-env
+        with:
+          target: x86_64-pc-windows-msvc
+
+      - name: Setup pinned rusty_v8 artifacts
+        uses: ./.github/actions/setup-rusty-v8
+        with:
+          target: x86_64-pc-windows-msvc
+
+      - name: Normalize local workspace versions in Cargo.lock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -B maintenance/display-only/package.py normalize-lock --repo .
+          if ($LASTEXITCODE -ne 0) { throw "normalize-lock failed (exit $LASTEXITCODE)" }
+
       - name: Build codex-cli release binary
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           Push-Location codex-rs
           try {
-            cargo build --release --locked -p codex-cli --bin codex -j 2
+            cargo build --release --locked -p codex-cli --bin codex -j 3
             if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit $LASTEXITCODE)" }
           } finally {
             Pop-Location
@@ -149,12 +223,47 @@ jobs:
             --output "$env:RUNNER_TEMP\display-only-out"
           if ($LASTEXITCODE -ne 0) { throw "assemble failed (exit $LASTEXITCODE)" }
 
-      - name: Upload display-only Windows package artifact
+      - name: Upload staged display-only package
         uses: actions/upload-artifact@v4
         with:
-          name: codex-${{ steps.meta.outputs.version }}-display-only-windows-x64
+          name: staging-display-only-package
           path: |
             ${{ runner.temp }}\display-only-out\*.tar.gz
             ${{ runner.temp }}\display-only-out\display-only-build.json
-            ${{ runner.temp }}\logs\*.log
+          if-no-files-found: error
+
+  publish-verified:
+    name: Publish verified display-only Windows package
+    needs:
+      - qualify-tui
+      - build-cli
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download staged package
+        uses: actions/download-artifact@v4
+        with:
+          name: staging-display-only-package
+          path: bundle
+
+      - name: Download qualification logs
+        uses: actions/download-artifact@v4
+        with:
+          name: tui-qualification-logs
+          path: bundle/logs
+
+      - name: Verify complete bundle contents
+        run: |
+          set -euo pipefail
+          test -f bundle/display-only-build.json
+          ls -lh bundle/*.tar.gz bundle/logs/*.log
+          for kind in todo-positive todo-negative quiet-handoff quiet-audit; do
+            test -f "bundle/logs/${kind}.log"
+          done
+
+      - name: Upload verified display-only Windows package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: codex-${{ needs.build-cli.outputs.version }}-display-only-windows-x64
+          path: bundle
           if-no-files-found: error
