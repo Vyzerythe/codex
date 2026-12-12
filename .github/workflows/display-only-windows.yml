@@ -17,6 +17,7 @@ jobs:
       TARGET: x86_64-pc-windows-msvc
       LIBSQLITE3_FLAGS: SQLITE_DISABLE_INTRINSIC
       STABLE_GIT_COMMIT: ${{ github.sha }}
+      CARGO_HOME: C:\c
       CARGO_PROFILE_RELEASE_DEBUG: "0"
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_INCREMENTAL: "0"
@@ -28,6 +29,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 20
+
+      - name: Enable Windows long paths and short CARGO_HOME
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config --global core.longpaths true
+          if ($LASTEXITCODE -ne 0) { throw "git config core.longpaths failed" }
+          New-Item -ItemType Directory -Force -Path "$env:CARGO_HOME" | Out-Null
 
       - name: Setup Python 3.12
         uses: actions/setup-python@v5
