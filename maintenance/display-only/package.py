@@ -108,6 +108,19 @@ def check_test_output(kind: str, exit_code: int, text: str) -> dict:
     if "ignored" in found.values():
         raise ValueError(f"{kind}: a required test was ignored: {found}")
 
+    if kind in ("pinned-plan", "footer"):
+        if kind == "pinned-plan":
+            cases = ("live_replacement", "lifecycle", "window", "space", "background")
+            required = {f"chatwidget::tests::pinned_plan::pinned_plan_{case}" for case in cases}
+            required.add("app::tests::pinned_plan_first_child_selection")
+        else:
+            cases = ("hung_read_is_not_retried_while_outstanding",
+                     "timeouts_retry_after_late_replies_during_backoff",
+                     "transport_error_stops_immediately")
+            required = {f"chatwidget::statusline_reader::tests::statusline_{case}" for case in cases}
+        if exit_code != 0 or not required.issubset(found) or any(v != "ok" for v in found.values()):
+            raise ValueError(f"{kind} failed (rc={exit_code}), missing={required - found.keys()}, {found}")
+        return {"kind": kind, "count": len(found), "accepted": True}
     if kind == "todo-positive":
         matched = {k: v for k, v in found.items() if "::todo_visibility_" in k or k.startswith("todo_visibility_")}
         if exit_code != 0 or len(matched) != 7 or any(v != "ok" for v in matched.values()):
@@ -289,7 +302,7 @@ def main(argv=None) -> int:
     p_l.add_argument("--repo", type=Path, default=Path("."))
 
     p_t = sub.add_parser("check-test-output")
-    p_t.add_argument("--kind", required=True, choices=("todo-positive", "todo-negative", "quiet-handoff", "quiet-audit"))
+    p_t.add_argument("--kind", required=True, choices=("todo-positive", "todo-negative", "pinned-plan", "footer", "quiet-handoff", "quiet-audit"))
     p_t.add_argument("--exit-code", type=int, required=True)
     p_t.add_argument("--log", type=Path, required=True)
 

@@ -1995,7 +1995,22 @@ impl App {
             self.threads.agent_navigation.mark_parent_owned(thread_id);
         }
         let AppServerStartedThread { session, turns, .. } = started;
-        let keep = ThreadEventStore::event_survives_session_refresh;
+        // Opening a running child for the first time can refresh its inferred session.
+        // The refreshed turns do not include update_plan, so keep the notifications
+        // already received on this live channel for the confirmed active turn.
+        let active = turns
+            .iter()
+            .rev()
+            .find(|t| t.status == TurnStatus::InProgress);
+        let keep = |event: &mut ThreadBufferedEvent| {
+            if let ThreadBufferedEvent::Notification(n) = event
+                && let ServerNotification::TurnPlanUpdated(plan) = n.as_ref()
+            {
+                return active.is_some_and(|turn| turn.id == plan.turn_id)
+                    && plan.thread_id == thread_id.to_string();
+            }
+            ThreadEventStore::event_survives_session_refresh(event)
+        };
         snapshot.events.retain_mut(keep);
         if let Some(channel) = self.threads.thread_event_channels.get(&thread_id) {
             let mut store = channel.store.lock().await;

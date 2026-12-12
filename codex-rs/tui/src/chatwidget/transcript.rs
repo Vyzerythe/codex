@@ -84,6 +84,8 @@ pub(super) struct TranscriptState {
     pub(super) saw_plan_item_this_turn: bool,
     /// Latest `update_plan` checklist task counts for terminal-title rendering.
     pub(super) last_plan_progress: Option<(usize, usize)>,
+    /// Current view only. Historical cells and the last-update counter have longer lifetimes.
+    pub(super) pinned_plan: Option<crate::bottom_pane::pinned_plan::Plan>,
     /// Incremental buffer for streamed plan content.
     pub(super) plan_delta_buffer: String,
     /// True while a plan item is streaming.
@@ -157,6 +159,7 @@ impl TranscriptState {
         self.active_streamed_agent_message = None;
         self.last_flushed_agent_message = None;
         self.saw_plan_update_this_turn = false;
+        self.pinned_plan = None;
         self.saw_plan_item_this_turn = false;
         self.latest_proposed_plan_markdown = None;
         self.plan_delta_buffer.clear();

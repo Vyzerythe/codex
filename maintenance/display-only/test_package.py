@@ -12,6 +12,30 @@ import package as pkg  # noqa: E402
 
 
 class CheckTestOutput(unittest.TestCase):
+    def test_footer_requires_timeout_and_recovery_coverage(self):
+        cases = ("hung_read_is_not_retried_while_outstanding",
+                 "timeouts_retry_after_late_replies_during_backoff",
+                 "transport_error_stops_immediately")
+        lines = [f"test chatwidget::statusline_reader::tests::statusline_{case} ... ok" for case in cases]
+        self.assertTrue(pkg.check_test_output("footer", 0, "\n".join(lines))["accepted"])
+        for invalid in [lines[1:], lines[:-1], lines + ["test other ... FAILED"]]:
+            with self.assertRaises(ValueError):
+                pkg.check_test_output("footer", 0, "\n".join(invalid))
+
+    def test_pinned_plan_requires_all_named_checks_and_success(self):
+        cases = ("live_replacement", "lifecycle", "window", "space", "background")
+        lines = [f"test chatwidget::tests::pinned_plan::pinned_plan_{case} ... ok" for case in cases]
+        lines.insert(0, "test app::tests::pinned_plan_first_child_selection ... ok")
+        check = lambda rows, code=0: pkg.check_test_output("pinned-plan", code, "\n".join(rows))
+        self.assertTrue(check(lines)["accepted"])
+        with self.assertRaises(ValueError):
+            check(lines, 101)
+        for invalid in [[], lines[1:], lines[:-1], lines[:-1] + [lines[0]],
+                        lines[:-1] + [lines[-1].replace("background", "unrelated")],
+                        lines + ["test other::pinned_plan_extra ... FAILED"]]:
+            with self.assertRaises(ValueError):
+                check(invalid)
+
     def test_todo_positive_requires_7_ok_and_zero_exit(self):
         lines = "\n".join(f"test transcript_view::todo_visibility_tests::todo_visibility_case_{i} ... ok" for i in range(7))
         self.assertTrue(pkg.check_test_output("todo-positive", 0, lines)["accepted"])

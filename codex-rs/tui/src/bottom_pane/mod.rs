@@ -224,6 +224,7 @@ mod paste_burst;
 mod pending_input_preview;
 mod pending_thread_approvals;
 mod picker_option;
+pub(crate) mod pinned_plan;
 pub(crate) use picker_option::picker_option_list;
 pub(crate) use picker_option::picker_option_row;
 pub(crate) mod popup_consts;
@@ -2750,7 +2751,8 @@ impl BottomPane {
             let has_status_or_footer = self.status_widget().is_some()
                 || self.hook_status_message.is_some()
                 || !self.unified_exec_footer.is_empty();
-            let has_inline_previews = has_pending_thread_approvals || has_pending_input;
+            let has_inline_previews =
+                has_pending_thread_approvals || has_pending_input || options.pinned_plan.is_some();
             if !has_inline_previews
                 && self.status_widget().is_some()
                 && let Some(tip) = options.working_tip
@@ -2759,6 +2761,9 @@ impl BottomPane {
             }
             if has_inline_previews && has_status_or_footer {
                 flex.push(/*flex*/ 0, RenderableItem::Owned("".into()));
+            }
+            if let Some(plan) = options.pinned_plan {
+                flex.push(/*flex*/ 1, RenderableItem::Owned(Box::new(plan)));
             }
             flex.push(
                 /*flex*/ 1,

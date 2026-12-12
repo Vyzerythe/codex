@@ -1707,7 +1707,7 @@ impl App {
         // Rebuild it once when returning to a content-height chat viewport.
         let restoring_inline_viewport = !tui.is_alt_screen_active()
             && tui.terminal.viewport_area.height == screen_size.height
-            && self.with_chat_widget_frame(screen_size.width, width, |height, _| height)
+            && self.with_chat_widget_frame(screen_size, width, |height, _| height)
                 < screen_size.height;
         if !dashboard_visible && (dashboard_was_visible || restoring_inline_viewport) {
             self.schedule_immediate_resize_reflow(tui);
@@ -1716,7 +1716,7 @@ impl App {
         let hud = self.workspace_hud(tui, screen_size.into());
         self.chat_widget.begin_steer_hint_draw();
         let mut rendered_area = Rect::default();
-        self.with_chat_widget_frame(screen_size.width, width, |desired_height, chat_widget| {
+        self.with_chat_widget_frame(screen_size, width, |desired_height, chat_widget| {
             let desired_height = if dashboard_visible {
                 screen_size.height
             } else {
@@ -1754,12 +1754,13 @@ impl App {
 
     fn with_chat_widget_frame<T>(
         &self,
-        viewport_width: u16,
+        screen_size: ratatui::layout::Size,
         width: u16,
         render: impl FnOnce(u16, &dyn Renderable) -> T,
     ) -> T {
+        let viewport_width = screen_size.width.max(1);
         let footer = self.scrollback_cycle_footer(width);
-        let options = match &footer {
+        let mut options = match &footer {
             Some(footer) => crate::bottom_pane::ComposerRenderOptions {
                 footer: Some(footer),
                 command_popup_placement: crate::bottom_pane::CommandPopupPlacement::Hidden,
@@ -1767,6 +1768,7 @@ impl App {
             },
             None => Default::default(),
         };
+        options.plan_viewport = Some(ratatui::layout::Size::new(width, screen_size.height));
         let chat_widget = self
             .chat_widget
             .as_renderable_with_options(options, viewport_width.saturating_sub(width));

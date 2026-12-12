@@ -297,7 +297,7 @@ impl App {
         let viewport_width = screen_size.width.max(1);
         let viewport_height = self
             .with_chat_widget_frame(
-                viewport_width,
+                screen_size,
                 self.inline_backdrop_width(viewport_width),
                 |desired_height, _| desired_height,
             )

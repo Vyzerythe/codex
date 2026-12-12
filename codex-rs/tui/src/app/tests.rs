@@ -487,7 +487,7 @@ async fn chat_widget_frame_reuses_active_cell_height_across_frame_passes() {
     );
     let width = 80;
     app.with_chat_widget_frame(
-        width,
+        ratatui::layout::Size::new(width, 24),
         app.inline_backdrop_width(width),
         |desired_height, chat_widget| {
             let area = Rect::new(/*x*/ 0, /*y*/ 0, width, desired_height);
@@ -8340,6 +8340,56 @@ async fn side_thread_snapshot_skips_session_header_preamble() {
     assert_eq!(
         app.chat_widget.active_cell_transcript_lines(/*width*/ 120),
         None
+    );
+}
+
+#[tokio::test]
+async fn pinned_plan_first_child_selection() {
+    use codex_app_server_protocol::TurnPlanStep;
+    use codex_app_server_protocol::TurnPlanStepStatus;
+    use codex_app_server_protocol::TurnPlanUpdatedNotification;
+
+    let (mut app, _events, _ops) = make_test_app_with_channels().await;
+    let id = ThreadId::new();
+    let session = test_thread_session(id, app.config.cwd.to_path_buf());
+    let turn = test_turn("live", TurnStatus::InProgress, Vec::new());
+    let channel = ThreadEventChannel::new_with_session(8, session.clone(), vec![turn.clone()]);
+    {
+        let mut store = channel.store.lock().await;
+        for (turn_id, label) in [("older", "prior plan"), ("live", "inspect child")] {
+            store.push_notification(ServerNotification::TurnPlanUpdated(
+                TurnPlanUpdatedNotification {
+                    thread_id: id.to_string(),
+                    turn_id: turn_id.into(),
+                    explanation: None,
+                    plan: vec![TurnPlanStep {
+                        step: label.into(),
+                        status: TurnPlanStepStatus::InProgress,
+                    }],
+                },
+            ));
+        }
+    }
+    let mut snapshot = channel.store.lock().await.snapshot();
+    assert_eq!(snapshot.events.len(), 2);
+    app.threads.thread_event_channels.insert(id, channel);
+    app.apply_refreshed_snapshot_thread(
+        id,
+        AppServerStartedThread {
+            session,
+            turns: vec![turn],
+            blocks_direct_input: false,
+            task_tools_available: true,
+        },
+        &mut snapshot,
+    )
+    .await;
+    assert_eq!(snapshot.events.len(), 1);
+    app.replay_thread_snapshot(snapshot, false);
+    let pane = crate::chatwidget::tests::render_bottom_popup(&app.chat_widget, 80);
+    assert!(
+        pane.contains("▸ inspect child") && !pane.contains("prior plan"),
+        "{pane}"
     );
 }
 

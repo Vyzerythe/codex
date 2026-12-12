@@ -83,6 +83,9 @@ pub(crate) struct ComposerRenderOptions<'a> {
     pub(crate) composer_gap: Option<&'a crate::bottom_pane::ComposerGap>,
     pub(crate) stream_interrupt_key: Option<ShortcutHint>,
     pub(crate) working_tip: Option<&'a crate::turn_tip::TurnTip>,
+    /// Available conversation surface before reserving space for controls.
+    pub(crate) plan_viewport: Option<ratatui::layout::Size>,
+    pub(crate) pinned_plan: Option<crate::bottom_pane::pinned_plan::Preview<'a>>,
     pub(crate) warning_count: usize,
     pub(crate) textarea_right_reserve: u16,
     /// Part of the text reserve that must also stay outside the painted surface.

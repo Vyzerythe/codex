@@ -453,6 +453,36 @@ impl ChatWidget {
             if options.dot_reply_panel && self.dot_reply.is_some() {
                 options.max_height = options.max_height.map(|rows| rows.saturating_sub(2).max(3));
             }
+            if let Some(plan) = &self.transcript.pinned_plan
+                && !self.statusline_disconnected
+                && !options.dot_reply_panel
+                && self.bottom_pane.no_modal_or_popup_active()
+            {
+                // Reserve transcript space before the bottom pane claims its desired height.
+                // The pin replaces working tips and may add a separator above the preview.
+                let budget = options.plan_viewport.map_or(5, |size| {
+                    if size.width.saturating_sub(right_reserve) < 8 {
+                        return 0;
+                    }
+                    let base = self.bottom_pane.backdrop_with_options(
+                        crate::bottom_pane::ComposerRenderOptions {
+                            working_tip: None,
+                            ..options
+                        },
+                    );
+                    // Keep room for the conversation even with a tall draft. At 12 rows
+                    // allow only the anchor; grant another row per three extra lines.
+                    size.height
+                        .saturating_sub(base.desired_height(size.width))
+                        .saturating_sub(3)
+                        .min(size.height.saturating_sub(9).div_ceil(3))
+                });
+                options.pinned_plan = plan.preview(
+                    self.turn_lifecycle.agent_turn_running,
+                    budget,
+                    right_reserve,
+                );
+            }
             let bottom_pane = self.bottom_pane.backdrop_with_options(options);
             let above_composer = if self.quick_dial_menu && !options.floating_shortcuts {
                 RenderableItem::Owned(Box::new(self.quick_dial_hud()))

@@ -114,8 +114,12 @@ jobs:
 
           Invoke-TuiCheck -Kind todo-positive -Filter "todo_visibility_" -Uncollapsed $false
           Invoke-TuiCheck -Kind todo-negative -Filter "todo_visibility_" -Uncollapsed $true
+          Invoke-TuiCheck -Kind pinned-plan -Filter "pinned_plan_" -Uncollapsed $false
           Invoke-TuiCheck -Kind quiet-handoff -Filter "quiet_handoff_" -Uncollapsed $false
           Invoke-TuiCheck -Kind quiet-audit -Filter "history_cell::hook_instructions::tests::quiet_hook_audit_" -Uncollapsed $false
+          # The unoptimized Windows reader futures exceed the default test-thread stack.
+          $env:RUST_MIN_STACK = "8388608"
+          Invoke-TuiCheck -Kind footer -Filter "statusline_reader" -Uncollapsed $false
 
       - name: Upload qualification test logs
         uses: actions/upload-artifact@v4
@@ -257,7 +261,7 @@ jobs:
           set -euo pipefail
           test -f bundle/display-only-build.json
           ls -lh bundle/*.tar.gz bundle/logs/*.log
-          for kind in todo-positive todo-negative quiet-handoff quiet-audit; do
+          for kind in todo-positive todo-negative pinned-plan quiet-handoff quiet-audit footer; do
             test -f "bundle/logs/${kind}.log"
           done
 

@@ -267,7 +267,7 @@ impl ChatWidget {
                 self.on_turn_diff(notification.diff)
             }
             ServerNotification::TurnPlanUpdated(notification) => {
-                self.on_plan_update(UpdatePlanArgs {
+                let update = UpdatePlanArgs {
                     explanation: notification.explanation,
                     plan: notification
                         .plan
@@ -281,7 +281,19 @@ impl ChatWidget {
                             },
                         })
                         .collect(),
-                })
+                };
+                // Replay may also contain older updates. Preserve their history without
+                // replacing the active turn's preview.
+                if self.last_turn_id() == Some(notification.turn_id.as_str())
+                    && self
+                        .thread_id()
+                        .is_some_and(|id| id.to_string() == notification.thread_id)
+                {
+                    self.transcript.pinned_plan =
+                        crate::bottom_pane::pinned_plan::Plan::new(&update.plan);
+                    self.request_redraw();
+                }
+                self.on_plan_update(update)
             }
             ServerNotification::HookStarted(notification) => {
                 self.on_hook_started(notification.run);

@@ -1000,6 +1000,7 @@ impl App {
         let options = |interacting| ComposerRenderOptions {
             unfocused,
             max_height: Some(max_composer_height),
+            plan_viewport: Some(area.as_size()),
             overlay_top: area.top(),
             floating_shortcuts: prepared.floating_shortcuts,
             command_popup_placement: if interacting || unfocused {
