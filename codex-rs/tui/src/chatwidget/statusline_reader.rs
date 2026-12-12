@@ -241,8 +241,12 @@ impl ChatWidget {
                             "codex.statusline.provider_failed",
                             &[("kind", failure.metric_kind())],
                         );
-                        footer.cancel.cancel();
-                        tracing::warn!(?failure, "Status line provider stopped");
+                        if matches!(failure, Failure::Read(ReadIssue::TimedOut)) {
+                            tracing::warn!("Status line delayed, waiting for recovery");
+                        } else {
+                            footer.cancel.cancel();
+                            tracing::warn!(?failure, "Status line provider stopped");
+                        }
                         let message = match failure {
                             Failure::LookupTimedOut | Failure::Read(ReadIssue::TimedOut) => {
                                 "Status line timed out"
@@ -340,6 +344,7 @@ impl ActiveStatuslineRead {
                             }
                         };
                         let mut retry_delays = RETRY_DELAYS.into_iter();
+                        let mut reported_timeout = false;
                         loop {
                             let started_at = Instant::now();
                             let deadline = started_at + READ_TIMEOUT;
@@ -367,18 +372,35 @@ impl ActiveStatuslineRead {
                                     break;
                                 }
                                 Err(issue @ (ReadIssue::TimedOut | ReadIssue::Rejected(_))) => {
-                                    let retry_at = Instant::now() + retry_delays.next().ok_or(issue)?;
-                                    // The TUI cannot cancel the server's read. Retry only once it
-                                    // has returned, and discard any reply received after the deadline.
-                                    if read_pending {
-                                        match timeout_at(retry_at, read).await {
+                                    let delay = retry_delays.next();
+                                    if delay.is_none() && issue != ReadIssue::TimedOut {
+                                        return Err(issue.into());
+                                    }
+                                    let retry_at = Instant::now() + delay.unwrap_or(Duration::from_secs(10));
+                                    // A timeout is a display deadline, not cancellation on the server.
+                                    // Keep exactly one pending read until it settles or the view retires.
+                                    let mut outstanding = read_pending;
+                                    if read_pending && delay.is_some() {
+                                        match timeout_at(retry_at, read.as_mut()).await {
                                             Ok(Err(TypedRequestError::Transport { .. })) => {
                                                 return Err(ReadIssue::Transport.into());
                                             }
-                                            Ok(_) => {}
-                                            Err(_) => return Err(ReadIssue::TimedOut.into()),
+                                            Ok(_) => outstanding = false,
+                                            Err(_) => {}
                                         }
                                     }
+                                    if (outstanding || delay.is_none()) && !reported_timeout {
+                                        reported_timeout = true;
+                                        StatuslineReadEvent::send(
+                                            &events,
+                                            token,
+                                            ReadStep::Finished(backend, Err(ReadIssue::TimedOut.into())),
+                                        );
+                                    }
+                                    if outstanding && matches!(read.await, Err(TypedRequestError::Transport { .. })) {
+                                        return Err(ReadIssue::Transport.into());
+                                    }
+                                    // Never paint a late reply. Read again with the latest snapshot.
                                     sleep_until(retry_at).await;
                                     input = snapshots.borrow().as_ref().ok_or(Failure::Snapshot)?.input.clone();
                                 }

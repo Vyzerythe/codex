@@ -555,13 +555,33 @@ async fn statusline_hung_read_is_not_retried_while_outstanding() {
     advance(/*millis*/ 1).await;
     reader.dispatch().await;
     assert_eq!(started.elapsed(), Duration::from_secs(6));
-    assert!(held.is_closed());
+    assert!(!held.is_closed());
     assert_eq!(
         footer(&reader.chat).as_deref(),
         Some("Status line timed out · /statusline")
     );
     advance(/*millis*/ 60_000).await;
     reader.assert_idle();
+    reader.chat.set_model("changed-during-stall");
+    reader.chat.recheck_statusline_input(&reader.owner).await;
+    respond(held, r#""stale""#);
+    let (ClientRequest::McpResourceRead { params, .. }, retry) =
+        tokio::time::timeout(Duration::from_secs(1), reader.request())
+            .await
+            .expect("a completed stall must release the reader")
+    else {
+        panic!("expected a fresh read");
+    };
+    assert_eq!(
+        params.meta.unwrap()["com.openai/codex-statusline-state"]["thread"]["model"]["display_name"],
+        "changed-during-stall"
+    );
+    reader.assert_idle();
+    respond(retry, r#""recovered""#);
+    reader.dispatch().await;
+    assert_eq!(footer(&reader.chat).as_deref(), Some("recovered"));
+    advance(/*millis*/ 1_000).await;
+    let _next = reader.read(URI).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -592,10 +612,11 @@ async fn statusline_timeouts_retry_after_late_replies_during_backoff() {
         footer(&reader.chat).as_deref(),
         Some("Status line timed out · /statusline")
     );
-    assert!(held.is_closed());
+    assert!(!held.is_closed());
     reader.chat.local_settings.tui.status_line_provider = None;
     reader.chat.refresh_status_line();
     advance(/*millis*/ 60_000).await;
+    assert!(held.is_closed());
     reader.assert_idle();
     assert_eq!(
         reader.collector.snapshot(),
